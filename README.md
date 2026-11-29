@@ -8,6 +8,32 @@ listening to, the weather, and whatever comes next.
 The official DeepCool app can show sensor readouts and images you upload by hand. deephack talks to the
 cooler directly over USB and keeps one image slot up to date with content it renders itself.
 
+What some of the modes put on the cooler's 480 × 640 screen:
+
+<table>
+<tr>
+<td align="center"><img src="docs/modes/now_playing.png" width="190" alt="Now Playing: a cover, title, artist and how far into the track"><br>Now Playing</td>
+<td align="center"><img src="docs/modes/weather.png" width="190" alt="Weather: 17 degrees and partly cloudy in Lisbon, three days ahead"><br>Weather</td>
+<td align="center"><img src="docs/modes/calendar.png" width="190" alt="Calendar: the next event in 22 minutes and four later ones"><br>Calendar</td>
+<td align="center"><img src="docs/modes/nba.png" width="190" alt="NBA: two results and two games to come, with team logos"><br>NBA</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/modes/claude_code.png" width="190" alt="Claude Code: plan limits, tokens a minute, sessions at work, today's totals"><br>Claude Code</td>
+<td align="center"><img src="docs/modes/claude_pet.png" width="190" alt="Claude Pet: a pixel pet typing at a terminal over the plan limits"><br>Claude Pet</td>
+<td align="center"><img src="docs/modes/scene.png" width="190" alt="Scene: Tokyo at night in pixels, Tokyo Tower, the Skytree and Mount Fuji"><br>Scene</td>
+<td align="center"><img src="docs/modes/visualizer.png" width="190" alt="Visualizer: a spectrum of 24 bars from blue to pink"><br>Visualizer</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/modes/countdown.png" width="190" alt="Countdown: 25 days and a clock to Christmas, in a snowy night"><br>Countdown</td>
+<td align="center"><img src="docs/modes/ticker.png" width="190" alt="Ticker: five prices with sparklines, one lit because it just changed"><br>Ticker</td>
+<td align="center"><img src="docs/modes/system.png" width="190" alt="System: CPU and GPU temperature with graphs, memory, pump and fan speeds"><br>System</td>
+<td align="center"><img src="docs/modes/github.png" width="190" alt="GitHub: a contribution heatmap and a build that runs, job by job"><br>GitHub</td>
+</tr>
+</table>
+
+These are the pictures a cooler with the [direct drawing firmware](#protocol) gets, made by
+`tools/readme_shots.py` from invented data; only the prices and the NBA scores are real.
+
 ## Modes
 
 | Mode | What it shows |
