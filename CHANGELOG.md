@@ -8,6 +8,10 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
+## Unreleased
+
+- **Ticker has its icon in the list of modes again.** 0.20.0 lost it.
+
 ## 0.20.0 (2026-11-29)
 
 - **Ticker: live prices, and up to twenty symbols.** With the direct drawing firmware the prices are

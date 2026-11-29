@@ -311,7 +311,7 @@ class Ticker(Mode):
     id = "ticker"
     title = "Ticker"
     description = "Stocks and crypto prices"
-    glyph = ""
+    glyph = ""
     actions = (("next", "Next"),)             # from the list to each symbol by itself, large, and back to the list
     settings = (
         Setting("symbols", "Symbols", "text", "AAPL, MSFT, ^GSPC, BTC-USD", placeholder="AAPL, SAP.DE, BTC-USD",

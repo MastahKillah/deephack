@@ -55,6 +55,13 @@ def texts(widget) -> list[str]:
     return [label.text() for label in widget.findChildren(QLabel) if label.isVisible()]
 
 
+def test_every_mode_has_an_icon_of_its_own():
+    """A character of the icon font's own range (it shows as nothing in an editor, and is lost as easily)."""
+    glyphs = {m.id: m.glyph for m in MODES}
+    assert [i for i, g in glyphs.items() if len(g) != 1 or not 0xE000 <= ord(g) <= 0xF8FF] == []
+    assert len(set(glyphs.values())) == len(glyphs)
+
+
 def test_a_mode_page_has_only_the_modes_own_settings(window):
     page = window._pages.currentWidget()
     assert window._pages.currentIndex() == 0
