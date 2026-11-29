@@ -207,6 +207,24 @@ def test_the_feed_is_asked_as_seldom_as_the_settings_say_on_a_cooler_that_stores
     assert run(m) is None and len(asked) == 2
 
 
+def test_a_cooler_that_is_found_after_the_first_picture_is_live_at_once(monkeypatch):
+    """As the engine does it: the first picture is asked for before the cooler is opened."""
+    clock, asked = Clock(monkeypatch), []
+    feed_of(monkeypatch, {"AAPL": quote(**hours(0, 9e9))}, asked)
+    m = tk.Ticker({"symbols": "AAPL", "refresh": "30"})
+    assert run(m) is not None and len(asked) == 1 and m._next - clock.at == 30 * 60
+    clock.go(1)
+    m.direct = True
+    run(m)
+    assert len(asked) == 2 and m._next - clock.at == tk.LIVE_SECONDS            # and not half an hour later
+    clock.go(tk.LIVE_SECONDS - 1)
+    run(m)
+    assert len(asked) == 2
+    m.direct = False                                                             # the cooler is gone: the pace of one that stores
+    run(m)
+    assert len(asked) == 3 and m._next - clock.at == 30 * 60
+
+
 def test_network_trouble_retries(monkeypatch):
     clock, asked, feed = Clock(monkeypatch), [], {"AAPL": quote()}
 

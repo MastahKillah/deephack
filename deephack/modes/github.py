@@ -509,6 +509,7 @@ class GitHub(Mode):
     def __init__(self, values=None):
         super().__init__(values)
         self._next = 0.0
+        self._drawn_on = False                    # the cooler was drawn on when GitHub was last asked
         self._shown = None
         self._token: str | None = None
         self._login: str = ""
@@ -563,6 +564,8 @@ class GitHub(Mode):
             self._asking.cancel()
 
     async def frame(self):
+        if self.direct != self._drawn_on:                 # the cooler was found (after the first picture, as a rule)
+            self._drawn_on, self._next = self.direct, 0.0     # or lost: what GitHub is asked, and how often, goes by it
         try:
             answer = await self._asked()
         except AuthError as e:

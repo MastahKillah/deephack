@@ -383,6 +383,21 @@ def test_drawn_a_builds_seconds_count_on_while_github_is_asked(monkeypatch):
     assert w.frame(54) == ("SUCCESS", at(54))                  # asked anew by whoever runs it next
 
 
+def test_a_cooler_that_is_found_after_the_first_picture_is_followed_at_once(monkeypatch):
+    """As the engine does it: the first picture is asked for before the cooler is opened."""
+    w = Watch(monkeypatch, direct=False)
+    m = w.mode
+    w.reply = answer("PENDING", [run("tests", "IN_PROGRESS", None, 0)])
+    assert w.frame(0) == ("PENDING", None) and w.asked == [(0, False)]
+    m.direct = True
+    assert w.frame(1) == ("PENDING", at(1)) and w.asked == [(0, False), (1, True)]          # the jobs too, and not minutes later
+    w.frame(1 + g.RUN_WATCH_SECONDS)
+    assert len(w.asked) == 3
+    m.direct = False
+    w.frame(2 + g.RUN_WATCH_SECONDS)
+    assert w.asked[3:] == [(2 + g.RUN_WATCH_SECONDS, False)]
+
+
 def test_a_cooler_that_stores_does_not_ask_for_the_jobs_and_is_looked_at_as_seldom_as_before(monkeypatch):
     w = Watch(monkeypatch, direct=False)
     m = w.mode

@@ -335,6 +335,7 @@ class Ticker(Mode):
     def __init__(self, values=None):
         super().__init__(values)
         self._next = 0.0
+        self._drawn_on = False                    # the cooler was drawn on when the feed was last asked
         self._shown = None
         self._quotes: list[Quote | str] = []      # the last answer, to draw again when another symbol is asked for
         self._view = 0                            # 0: the list (on DeepCool's firmware: its first page, and so on
@@ -386,6 +387,8 @@ class Ticker(Mode):
             return None
         stepped, self._stepped = self._stepped, False
         clock = time.monotonic()
+        if self.direct != self._drawn_on:                 # the cooler was found (after the first picture, as a rule)
+            self._drawn_on, self._next = self.direct, 0.0     # or lost: how often the feed is asked goes by it
         moving = self.direct and (self._flash is not None or self._turn is not None)
         if clock >= self._next and not moving:            # (a price that fades or a page that turns is not held up)
             try:
