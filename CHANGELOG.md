@@ -10,6 +10,13 @@ Settings; a newer one is offered there when the cooler has an older one.
 
 ## Unreleased
 
+- **NBA: the scoreboard follows the game.** With the direct drawing firmware your team's game is asked
+  for every five to ten seconds instead of every few minutes. The score and the points per quarter change
+  as they happen, the game clock runs, a basket lights up in its team's colour (on the pump head's lights
+  too), and the final score stays for ten minutes.
+- **Ticker and GitHub are live from the start.** In 0.20.0 each took its first look as seldom as on
+  DeepCool's firmware (half an hour, unless set otherwise) after every start of the app, and went live
+  only then.
 - **Ticker has its icon in the list of modes again.** 0.20.0 lost it.
 
 ## 0.20.0 (2026-11-29)

@@ -1,7 +1,15 @@
 """NBA: the two most recent results and the next two games, for one team or the whole league.
 
-With a team picked, its games in progress take over the screen as a big scoreboard that is redrawn every
-few minutes (never play by play: every redraw is a write to the cooler's flash).
+With a team picked, its games in progress take over the screen as a big scoreboard. On DeepCool's own
+firmware it is redrawn every few minutes (never play by play: every redraw is a write to the cooler's flash).
+
+**A game that is followed** (direct drawing firmware; issue #26). There a picture costs nothing, so the game
+is asked for every five to ten seconds: its own address in the feed answers in 4 KB, and the feed says how
+long an answer is good for (the day's scoreboard is made anew every ten seconds). The score, the period and
+the points per period are redrawn as they change. The game clock on the screen runs down to the feed's, a
+second a second, and stops there: it is an answer behind and never jumps back, however often the game
+stops. A basket lights its team's score in the team's colour for three seconds, and the pump head's lights
+on that team's side with it. The final score stays for ten minutes, then the list of games is back.
 
 Data and logos come from ESPN's public (undocumented) scoreboard feed. Logos are downloaded on first use
 and cached in %APPDATA%\\deephack\\cache\\nba; nothing is bundled with the app.
@@ -15,15 +23,19 @@ last game's again, or ends them.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import io
 import json
+import math
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from .. import highlights, light, render
 from ..config import config_dir
@@ -36,6 +48,25 @@ LOGO_HOST_SUFFIX = ".espncdn.com"
 RETRY_SECONDS = 120
 SEARCH_DAYS = 5          # league view: how far to look back / ahead for two games each
 GAME_HOURS = 2.5         # roughly how long a game lasts, tip-off to final
+# A game that is followed (direct drawing firmware)
+LIVE_ASK = 10.0          # seconds between two looks at a game that is on, at most: the day's scoreboard is made anew
+                         # every ten seconds, so there is nothing newer to be had from it sooner ...
+LIVE_QUICK = 5.0         # ... and at least: the game's own address says its answers are good for a second or two
+HALF_ASK = 30.0          # ... at halftime
+TIPOFF_ASK = 30.0        # ... while a game should have begun and the feed does not say so yet
+TIPOFF_HOUR = 3600.0     # ... which is believed for this long after the time it was to begin (a game that was put
+                         # off stays in the list as one to come)
+LEAGUE_ASK = 60.0        # the league's page, or a team's that keeps the list, while one of its games is on
+LIVE_RETRY = 30.0        # after the feed could not be reached during a game
+FINAL_SECONDS = 600.0    # the scoreboard stays this long after the final
+ASK_WAIT = 0.02          # seconds a picture waits for the feed's answer (it is asked beside the drawing, so that the
+                         # clock goes on running meanwhile); the answer is drawn by the picture after it
+CHASE_MAX = 20.0         # the clock on the screen is never more than this behind the feed's, in seconds of the game
+FLASH, FLASH_HOLD, FLASH_TICK = 3.0, 0.8, 0.05     # seconds a basket is lit, how long at full, between its pictures
+CLOCK_TICK, LAST_MINUTE_TICK = 0.2, 0.1            # seconds between two looks at a clock that runs (it is drawn when
+                                                   # what it says changes: every second, every tenth in the last minute)
+HEAD_TOP, HEAD_ROWS = 16, 48                       # the rows the clock is written in: all a running clock changes,
+                                                   # and multiples of 16, so that they alone are sent (base.Part)
 # Highlights
 REEL_HOURS = 24          # hours after tip-off in which a game's highlights are played by themselves (a game
                          # in the American evening is over at breakfast in Europe, and seen after work)
@@ -60,7 +91,7 @@ TEAM_NAMES = dict(TEAMS)
 BG_TOP, BG_BOTTOM = (22, 28, 48), (10, 12, 22)
 CARD = (255, 255, 255, 18)
 TEXT, MUTED, DIM = (244, 246, 252), (150, 158, 180), (112, 120, 142)
-ORANGE, LIVE = (238, 122, 48), (240, 84, 84)
+ORANGE, LIVE, OVER = (238, 122, 48), (240, 84, 84), (84, 92, 118)
 
 
 @dataclass(frozen=True)
@@ -83,12 +114,35 @@ class Game:
     away: Side
     home: Side
     clock: str = ""         # game clock in the current period, "7:32"
+    left: float | None = None      # ... in seconds, when the feed says it so
+    id: str = ""            # the feed's number for the game
+
+
+def _max_age(header: str | None) -> float | None:
+    """For how many seconds an answer is good, by its Cache-Control header."""
+    for part in (header or "").split(","):
+        name, _, value = part.strip().partition("=")
+        if name.lower() == "max-age":
+            try:
+                return float(value)
+            except ValueError:
+                return None
+    return None
+
+
+def _get(url: str) -> tuple[dict, float | None]:
+    """An answer of the feed, and for how many seconds the feed calls it good. Asked for packed: the day's
+    scoreboard is 118 KB as it is and 11 KB so."""
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (deephack)", "Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        raw = r.read()
+        if r.headers.get("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
+        return json.loads(raw), _max_age(r.headers.get("Cache-Control"))
 
 
 def _get_json(url: str) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (deephack)"})
-    with urllib.request.urlopen(req, timeout=12) as r:
-        return json.load(r)
+    return _get(url)[0]
 
 
 def _score(value) -> str | None:
@@ -112,8 +166,10 @@ def parse_event(event: dict) -> Game | None:
             sides[c["homeAway"]] = Side(team["abbreviation"], _score(c.get("score")), bool(c.get("winner")), logo,
                                         record, lines, team.get("color"))
         when = datetime.fromisoformat(event["date"].replace("Z", "+00:00")).astimezone()
+        left = status.get("clock")
         return Game(when, status["type"]["state"], status["type"].get("shortDetail") or "", int(status.get("period") or 0),
-                    sides["away"], sides["home"], str(status.get("displayClock") or ""))
+                    sides["away"], sides["home"], str(status.get("displayClock") or ""),
+                    float(left) if isinstance(left, (int, float)) else None, str(event.get("id") or ""))
     except (KeyError, IndexError, TypeError, ValueError):
         return None
 
@@ -122,11 +178,28 @@ def period_name(period: int) -> str:
     return f"Q{period}" if period <= 4 else "OT" if period == 5 else f"{period - 4}OT"
 
 
-def live_label(game: Game) -> str:
-    """'Q3 · 7:32', or the feed's own words for breaks ('Halftime', 'End of 3rd')."""
-    if not game.period or any(w in game.detail for w in ("Half", "End", "Delayed", "Postponed")):
+def on_break(game: Game) -> bool:
+    """The feed has words for where the game is ('Halftime', 'End of 3rd') and no clock that runs."""
+    return not game.period or any(w in game.detail for w in ("Half", "End", "Delayed", "Postponed"))
+
+
+def clock_text(left: float) -> str:
+    """Seconds on the game clock as a scoreboard writes them: 7:32, and 45.3 in a period's last minute."""
+    if left >= 60:
+        whole = math.ceil(left - 1e-6)
+        return f"{whole // 60}:{whole % 60:02d}"
+    return f"{math.floor(left * 10 + 1e-6) / 10:.1f}"
+
+
+def live_label(game: Game, left: float | None = None) -> str:
+    """'Q3 · 7:32', or the feed's own words for breaks ('Halftime', 'End of 3rd'). `left`: the seconds on
+    the clock as the screen has them, when that is not the feed's own clock (a game that is followed)."""
+    if on_break(game):
         return game.detail or "Live"
-    clock = game.clock if game.clock not in ("", "0.0", "0:00") else ""
+    if left is None:
+        clock = game.clock if game.clock not in ("", "0.0", "0:00") else ""
+    else:
+        clock = clock_text(left) if left > 0 else ""
     return period_name(game.period) + (f" · {clock}" if clock else "")
 
 
@@ -172,6 +245,52 @@ def fetch_live(team: str, game: Game) -> Game | None:
             if g and team in (g.away.abbr, g.home.abbr) and abs((g.when - game.when).total_seconds()) < 12 * 3600:
                 return g
     return None
+
+
+def fetch_one(team: str, game: Game) -> tuple[Game | None, float | None]:
+    """A game that is on, as the feed has it this moment, and for how many seconds the feed calls that
+    answer good (None: it did not say). From the game's own address, which is a thirtieth of the day's
+    scoreboard; that address is written down nowhere, so when it does not answer the scoreboard is asked."""
+    if game.id:
+        try:
+            data, good = _get(API + f"scoreboard/{urllib.parse.quote(game.id)}")
+        except urllib.error.HTTPError:
+            data = None
+        g = parse_event(data) if isinstance(data, dict) else None
+        if g and team in (g.away.abbr, g.home.abbr):
+            return g, good
+    return fetch_live(team, game), None
+
+
+def ask_pace(game: Game, good: float | None) -> float:
+    """Seconds until a game that is on is asked for again: when the answer is no longer good, within limits."""
+    if "Half" in game.detail:
+        return HALF_ASK
+    return LIVE_ASK if good is None else min(LIVE_ASK, max(LIVE_QUICK, good + 0.5))
+
+
+def due(upcoming: list[Game], now: datetime | None = None) -> bool:
+    """A game is on, or was to begin within the last hour: the feed is worth asking often."""
+    now = now or datetime.now().astimezone()
+    game = live_candidate(upcoming, now)
+    return game is not None and (game.state == "in" or (now - game.when).total_seconds() < TIPOFF_HOUR)
+
+
+def scored(before: Game, after: Game) -> tuple[tuple[str, int], ...]:
+    """Who has more points than at the last look, and how many more: (("GS", 3),)."""
+    out = []
+    for old, new in ((before.away, after.away), (before.home, after.home)):
+        more = _points(new.score) - _points(old.score)
+        if old.abbr == new.abbr and more > 0:
+            out.append((new.abbr, more))
+    return tuple(out)
+
+
+def glow(age: float) -> float:
+    """How lit a basket is, `age` seconds after it was seen: full for a moment, then fading out."""
+    if age <= FLASH_HOLD:
+        return 1.0
+    return max(0.0, 1 - (age - FLASH_HOLD) / (FLASH - FLASH_HOLD)) ** 1.5
 
 
 def played_on(game: Game) -> date:
@@ -290,37 +409,86 @@ def _points(score: str | None) -> int:
         return 0
 
 
-def live_lights(game: Game) -> list:
+def live_lights(game: Game, lit: tuple = (), shine: float = 0.0) -> list:
     """The pump head's lights while a game is on (firmware patch 16): each side in the colour of the team
     whose score stands on it, the away team's on the left, and the side that is behind dimmer, as its score
-    is. A team whose colour is black gets white."""
+    is. A team whose colour is black gets white. `lit`: who has just scored (scored()), whose side is at
+    full for as far as `shine` says (1 to 0), and the other side nearly dark."""
     a, h = _points(game.away.score), _points(game.home.score)
-    sides = []
+    sides, flash = [], dict(lit) if shine else {}
     for side, behind in ((game.away, a < h), (game.home, h < a)):
         colour = _rgb(side.color, (255, 255, 255))
-        sides.append([light.led(colour if max(colour) >= 40 else (255, 255, 255), 0.3 if behind else 0.8)] * light.SIDE)
+        power = 0.3 if behind else 0.8
+        if flash:
+            power += ((1.0 if side.abbr in flash else 0.05) - power) * shine
+        sides.append([light.led(colour if max(colour) >= 40 else (255, 255, 255), power)] * light.SIDE)
     return light.arrange(*sides)
 
 
-def render_live(team: str, game: Game) -> Image.Image:
-    """Big scoreboard for a game in progress, tinted with the picked team's colour."""
+def _bright(colour: tuple[int, int, int]) -> tuple[int, int, int]:
+    """A team's colour as text on the dark page: many of them are a navy that would not show."""
+    top = max(colour)
+    if top < 40:
+        return (255, 255, 255)
+    scale = max(1.0, 210 / top)
+    return tuple(round(min(255, c * scale) * 0.72 + 255 * 0.28) for c in colour)
+
+
+def _write_label(d: ImageDraw.ImageDraw, label: str, top: int = 0) -> None:
+    """The period and the clock, at the top right of the scoreboard (`top`: of a strip that begins there)."""
+    d.text((W - 24, 41 - top), label, font=render.font(render.SEMIBOLD, 26), fill=TEXT, anchor="rm")
+
+
+def render_live(team: str, game: Game, label: str | None = None, lit: tuple = (), final: bool = False) -> Image.Image:
+    """Big scoreboard for a game in progress, tinted with the picked team's colour. `label`: what stands
+    where the clock is, when it is not the feed's own; `lit`: who has just scored (scored()); `final`: the
+    game is over."""
+    img = _board(team, game, lit, final).copy()
+    _write_label(ImageDraw.Draw(img), (game.detail or "Final") if final and label is None else live_label(game) if label is None else label)
+    return img
+
+
+def draw_clock(page: Image.Image, label: str) -> Part:
+    """The scoreboard `page` (_board) with the period and the clock on it, as the rows of the page they
+    are written in: all that a clock which runs changes."""
+    out = page.crop((0, HEAD_TOP, W, HEAD_TOP + HEAD_ROWS))
+    _write_label(ImageDraw.Draw(out), label, HEAD_TOP)
+    return Part(page, out, (0, HEAD_TOP))
+
+
+def _board(team: str, game: Game, lit: tuple = (), final: bool = False) -> Image.Image:
+    """The scoreboard without its clock: the same picture, and the same object, until a number on it
+    changes. It is kept (a clock that runs is written on the same one a few hundred times, and a cooler is
+    sent it once), so it must not be drawn on."""
+    return _drawn_board(team, replace(game, state="", detail="", period=0, clock="", left=None), lit, final)
+
+
+@lru_cache(maxsize=6)
+def _drawn_board(team: str, game: Game, lit: tuple, final: bool) -> Image.Image:
     ours = game.away if game.away.abbr == team else game.home
     tint = _rgb(ours.color, BG_TOP)
     img = render.vertical_gradient(tuple(round(c * 0.45 + b * 0.55) for c, b in zip(tint, BG_TOP)), BG_BOTTOM).convert("RGBA")
     d = ImageDraw.Draw(img)
     f = render.font
 
-    # header: LIVE pill and the game clock
-    d.rounded_rectangle([24, 24, 104, 58], radius=17, fill=LIVE)
-    d.text((64, 41), "LIVE", font=f(render.BOLD, 19), fill=(255, 255, 255), anchor="mm")
-    d.text((W - 24, 41), live_label(game), font=f(render.SEMIBOLD, 26), fill=TEXT, anchor="rm")
+    # header: the LIVE pill (the game clock is written beside it)
+    d.rounded_rectangle([24, 24, 104 if not final else 116, 58], radius=17, fill=OVER if final else LIVE)
+    d.text((64 if not final else 70, 41), "FINAL" if final else "LIVE", font=f(render.BOLD, 19), fill=(255, 255, 255), anchor="mm")
 
-    # teams: logo, abbreviation, record, score (the trailing team dimmed)
+    # teams: logo, abbreviation, record, score (the trailing team dimmed, one that has just scored in its colour)
     a, h = _points(game.away.score), _points(game.home.score)
+    flash = dict(lit)
+    places = ((game.away, 128, a < h), (game.home, W - 128, h < a))
+    for side, cx, _ in places:
+        if side.abbr in flash:
+            halo = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            ImageDraw.Draw(halo).ellipse([cx - 112, 338, cx + 112, 450], fill=_bright(_rgb(side.color, (255, 255, 255))) + (96,))
+            img.alpha_composite(halo.filter(ImageFilter.GaussianBlur(26)))
+            d = ImageDraw.Draw(img)
     size = 104
     while size > 60 and max(d.textlength(s.score or "0", font=f(render.BOLD, size)) for s in (game.away, game.home)) > 172:
         size -= 4                                   # three-digit scores must leave room for the dash
-    for side, cx, behind in ((game.away, 128, a < h), (game.home, W - 128, h < a)):
+    for side, cx, behind in places:
         mark = logo(side, 132)
         if mark is not None:
             img.alpha_composite(mark, (cx - mark.width // 2, 96 + (132 - mark.height) // 2))
@@ -329,7 +497,10 @@ def render_live(team: str, game: Game) -> Image.Image:
             d.ellipse([cx - 60, 102, cx + 60, 222], fill=(60, 68, 96))
         d.text((cx, 248), side.abbr, font=f(render.BOLD, 28), fill=TEXT, anchor="ma")
         d.text((cx, 286), side.record or "", font=f(render.REGULAR, 18), fill=MUTED, anchor="ma")
-        d.text((cx, 392), side.score or "0", font=f(render.BOLD, size), fill=DIM if behind else TEXT, anchor="mm")
+        colour = _bright(_rgb(side.color, (255, 255, 255))) if side.abbr in flash else DIM if behind else TEXT
+        d.text((cx, 392), side.score or "0", font=f(render.BOLD, size), fill=colour, anchor="mm")
+        if side.abbr in flash:
+            d.text((cx, 326), f"+{flash[side.abbr]}", font=f(render.BOLD, 26), fill=colour, anchor="mm")
     d.text((W / 2, 162), "@", font=f(render.REGULAR, 26), fill=DIM, anchor="mm")
     d.text((W / 2, 388), "–", font=f(render.LIGHT, 60), fill=DIM, anchor="mm")
 
@@ -408,8 +579,10 @@ class Nba(Mode):
         Setting("live", "During your team's games", "choice", "5",
                 (("3", "Scoreboard, every 3 minutes"), ("5", "Scoreboard, every 5 minutes"),
                  ("10", "Scoreboard, every 10 minutes"), ("off", "Keep this view")),
-                hint="With a team picked, its games in progress show as a big scoreboard. "
-                     "Each update is a write to the cooler's flash."),
+                hint="With a team picked, its games in progress show as a big scoreboard. On DeepCool's own "
+                     "firmware each update is a write to the cooler's flash, hence the minutes. With the direct "
+                     "drawing firmware the scoreboard follows the game whichever of them is picked: the feed is "
+                     "asked every five to ten seconds, the clock runs, and a basket lights up in its team's colour."),
         Setting("highlights", "After your team's game", "choice", "off",
                 (("off", "The score"), ("play", "Its highlights, once, when YouTube has them")), live=True,
                 hint="Looked for every ten minutes after the final: a video that names both teams and the day, the "
@@ -441,6 +614,19 @@ class Nba(Mode):
         self._asked = False                                # the button: play them now, whatever the setting says
         self._note, self._note_until = "", 0.0             # what the status line says about them, and how long
         self._said = ""                                    # the status line without it
+        # a game that is followed (a cooler that is drawn on):
+        self._watch: Game | None = None                    # the game, as the feed last had it
+        self._one = fetch_one                              # how it is asked for
+        self._asking: asyncio.Future | None = None         # a look at the feed, while it is under way
+        self._next_ask = 0.0                               # when the next one is due
+        self._final_until = 0.0                            # the final score stays on the screen until then
+        self._clock: tuple[float, float] | None = None     # (the seconds on the game clock as the screen had
+                                                           # them, when that was): see _left
+        self._flash: tuple[tuple, float] | None = None     # (who scored, when it was seen)
+        self._page: Image.Image | None = None              # the scoreboard the last picture was written on ...
+        self._label = ""                                   # ... and what was written
+        self._down = ""                                    # the feed cannot be reached: the status line's beginning
+        self._drawn_on = False                             # the cooler was drawn on when the games were last loaded
 
     @property
     def live_minutes(self) -> int | None:
@@ -460,8 +646,10 @@ class Nba(Mode):
 
     def _schedule(self, upcoming: list[Game], live: Game | None) -> None:
         now, refresh = time.monotonic(), int(self.values["refresh"]) * 60
-        if self.live_minutes is None:
-            self._next = now + refresh
+        if self.live_minutes is None:                       # the list is all there is: on a cooler that is drawn
+            self._next = now + (LEAGUE_ASK if self.direct and due(upcoming) else refresh)      # on, its scores move
+        elif self.direct and due(upcoming):
+            self._next = now + TIPOFF_ASK                   # (a game that is on is asked for by _follow)
         elif live is not None or live_candidate(upcoming):
             self._next = now + self.live_minutes * 60       # in progress, or should have started by now
         else:
@@ -576,14 +764,111 @@ class Nba(Mode):
         self._reel_seq = seq
         return draw_reel(self._reel_of[1], frame, reel.position, reel.duration)
 
+    # ------------------------------------------------------------ a game that is followed
+    def _start(self, game: Game) -> None:
+        now = time.monotonic()
+        self._watch, self._flash, self._page, self._label, self._down = game, None, None, "", ""
+        self._clock = None if game.left is None else (game.left, now)
+        self._next_ask = now + LIVE_QUICK
+
+    def _unwatch(self) -> None:
+        """The list of games again, loaded anew by the next picture."""
+        if self._asking is not None:
+            self._asking.cancel()
+        self._watch, self._asking, self._clock, self._flash, self._page = None, None, None, None, None
+        self._shown, self._next, self.tick = None, 0.0, None
+
+    def _left(self, now: float) -> float | None:
+        """The seconds on the game clock as the screen has them: they run down to the feed's, a second a
+        second, and stop there. So the clock is an answer of the feed behind, and never ahead of it: a game
+        stops every half minute, and a clock that ran on by itself would jump back each time."""
+        game = self._watch
+        if self._clock is None or game.left is None:
+            return game.left
+        shown, at = self._clock
+        return max(game.left, shown - (now - at))
+
+    def _take(self, game: Game, now: float) -> None:
+        """What the feed says of the game now."""
+        before, left = self._watch, self._left(now)
+        self._watch = game
+        if game.state == "post" and before.state != "post":
+            self._final_until = now + FINAL_SECONDS
+        if game.left is None:
+            self._clock = None
+        elif left is None or on_break(game) or game.period != before.period or game.left > left:
+            self._clock = (game.left, now)                 # another period, or the clock was put back: as it is
+        else:
+            self._clock = (min(left, game.left + CHASE_MAX), now)
+        who = scored(before, game)
+        if who and game.state == "in":
+            self._flash = (who, now)
+
+    async def _looked(self, now: float) -> tuple[Game | None, float | None] | None:
+        """The feed's answer when a look at the game is due and has come back. It is asked beside the
+        drawing: an answer takes a quarter of a second, and the clock runs meanwhile."""
+        if self._asking is not None and self._asking.cancelled():
+            self._asking = None
+        if self._asking is None:
+            if now < self._next_ask or self._watch.state == "post":
+                return None
+            self._asking = asyncio.ensure_future(asyncio.to_thread(self._one, self.values["team"], self._watch))
+        await asyncio.wait({self._asking}, timeout=ASK_WAIT)
+        if not self._asking.done():
+            return None
+        asking, self._asking = self._asking, None
+        return asking.result()
+
+    async def _follow(self):
+        """The next picture of the game that is on, if there is anything new to show."""
+        now, team = time.monotonic(), self.values["team"]
+        if self._watch.state == "post" and now >= self._final_until:
+            self._unwatch()
+            return None
+        try:
+            answer = await self._looked(now)
+        except (OSError, ValueError) as e:                 # the scoreboard stays, and says so
+            self._down, self._next_ask, answer = f"Score feed unreachable ({type(e).__name__}) · ", time.monotonic() + LIVE_RETRY, None
+        if answer is not None:
+            self._down = ""
+            if answer[0] is not None:
+                self._take(answer[0], now)
+            self._next_ask = time.monotonic() + ask_pace(self._watch, answer[1])
+        game = self._watch
+        final = game.state == "post"
+        left = None if final else self._left(now)
+        label = (game.detail or "Final") if final else live_label(game, left)
+        self.status = (f"{self._down}{'FINAL' if final else 'LIVE'} {game.away.abbr} {game.away.score or 0} – "
+                       f"{game.home.score or 0} {game.home.abbr}" + ("" if final else f" · {label}"))
+        lit, shine = (), 0.0
+        if self._flash is not None:
+            lit, shine = self._flash[0], glow(now - self._flash[1])
+            if not shine:
+                self._flash, lit = None, ()
+        self.lights, self.lights_fade = live_lights(game, lit, shine), 0.15 if shine else 0.6
+        running = left is not None and game.left is not None and left > game.left
+        self.tick = FLASH_TICK if shine else (LAST_MINUTE_TICK if left < 60 else CLOCK_TICK) if running else None
+        page = _board(team, game, (), final)
+        if shine:                                          # a basket: its glow fades over the whole picture
+            self._page = None
+            picture = Image.blend(page, _board(team, game, lit, final), shine)
+            _write_label(ImageDraw.Draw(picture), label)
+            return picture
+        if page is self._page and label == self._label:
+            return None
+        self._page, self._label = page, label
+        return draw_clock(page, label)
+
     async def close(self) -> None:
         if self._reel is not None:
             self._reel.stop()
+        if self._asking is not None:
+            self._asking.cancel()
 
     def claiming(self, now: datetime | None = None) -> bool:
         """For Auto: from an hour before the picked team's tip-off until about an hour after the final, and
         while its highlights play."""
-        if self._reel is not None:
+        if self._reel is not None or self._watch is not None:
             return True
         if self.values["team"] == "all" or self._games is None:
             return False
@@ -601,6 +886,12 @@ class Nba(Mode):
             self.quality = video.quality_for(self.quality or video.QUALITY, self.sent_bytes, self._reel.rate, self.fast, self.turn)
             return self._reel_frame()
         self.tick, self.quality = None, None
+        if self._watch is not None:
+            if self.direct:
+                return await self._follow()
+            self._unwatch()
+        if self.direct != self._drawn_on:                  # the cooler was found (after the first picture, as a rule)
+            self._drawn_on, self._next = self.direct, 0.0  # or lost: what is asked for, and how often, goes by it
         if self._said:                                     # (the scores are fetched now and then; what is said
             self.status = self._said + self._noted()       # about the highlights changes in between)
         if time.monotonic() < self._next:
@@ -613,6 +904,10 @@ class Nba(Mode):
             return None
         self._schedule(upcoming, live)
         self._games = (past, upcoming, live)
+        if live is not None and self.direct:               # followed from here on, until ten minutes after it
+            self._start(live)
+            self._said, self.active = "", True
+            return await self._follow()
         self.lights, self.lights_fade = (live_lights(live), 0.6) if live is not None else (None, None)
         self.active = self.claiming()
         if live is not None:
