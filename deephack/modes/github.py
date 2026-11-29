@@ -47,6 +47,7 @@ RUN_WATCH_SECONDS = 20        # ... while a build runs
 LOOK_SECONDS = 60             # ... and otherwise: a build is to be seen soon after it starts
 RESULT_SECONDS = 90           # a build that ended this short a while ago still fills the card, green or red
 JOB_ROWS = 5                  # jobs the card has room for
+ASK_WAIT = 0.02               # seconds a frame waits for an answer that is under way before it draws without it
 LIGHT_POWER, LIGHT_FADE = 0.7, 0.8    # the pump head's lights for a build: how bright, and the seconds they take to change
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -516,6 +517,7 @@ class GitHub(Mode):
         self._down = ""                           # what the status says while GitHub does not answer
         self._skew = 0.0                          # seconds GitHub's clock is ahead of the PC's
         self._look = None                         # drawn pictures: what the last one showed
+        self._asking: asyncio.Future | None = None    # ... and the look at GitHub that is under way (see _asked)
         self.placeholder = ("GitHub", "Fetching…")
 
     def _load(self) -> tuple[Snapshot, Image.Image | None]:
@@ -535,27 +537,53 @@ class GitHub(Mode):
         snap = parse(out, has_repo)
         return snap, avatar(snap.avatar_url)
 
-    async def frame(self):
-        if time.monotonic() >= self._next:
-            try:
-                self._snap, self._face = await asyncio.to_thread(self._load)
-            except AuthError as e:
-                self._token, self._snap, self.tick, self.lights = None, None, None, None
-                self.status, self.placeholder = str(e), ("GitHub", "Sign in with the GitHub CLI: gh auth login")
-                self._next = time.monotonic() + RETRY_SECONDS
+    async def _asked(self) -> tuple[Snapshot, Image.Image | None] | None:
+        """GitHub's answer, when a look was due and it has come; else None. Raises what `_load` does.
+
+        A cooler that stores waits for it. Drawn pictures do not: a look takes a second or two, and the
+        seconds of a build are to go on counting meanwhile, so it is asked beside the drawing and taken
+        up at the frame it has come by. (Only the first one is waited for: there is nothing to draw yet.)"""
+        due = time.monotonic() >= self._next
+        if not self.direct:
+            return await asyncio.to_thread(self._load) if due else None
+        if self._asking is not None and self._asking.cancelled():
+            self._asking = None                           # its loop went away under it: asked again
+        if self._asking is None:
+            if not due:
                 return None
-            except (OSError, ValueError, KeyError, TypeError) as e:
-                self.status = self._down = f"GitHub unreachable ({e})" if isinstance(e, OSError) else f"GitHub: {e}"
-                self._next = time.monotonic() + RETRY_SECONDS
-                if not self.direct:
-                    return None                           # (a build that is followed goes on counting meanwhile)
-            else:
-                building, self._down = bool(self._snap.repo and self._snap.repo.building), ""
+            self._asking = asyncio.ensure_future(asyncio.to_thread(self._load))
+        await asyncio.wait({self._asking}, timeout=None if self._snap is None else ASK_WAIT)
+        if not self._asking.done():
+            return None
+        asking, self._asking = self._asking, None
+        return asking.result()
+
+    async def close(self) -> None:
+        if self._asking is not None:
+            self._asking.cancel()
+
+    async def frame(self):
+        try:
+            answer = await self._asked()
+        except AuthError as e:
+            self._token, self._snap, self.tick, self.lights = None, None, None, None
+            self.status, self.placeholder = str(e), ("GitHub", "Sign in with the GitHub CLI: gh auth login")
+            self._next = time.monotonic() + RETRY_SECONDS
+            return None
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.status = self._down = f"GitHub unreachable ({e})" if isinstance(e, OSError) else f"GitHub: {e}"
+            self._next = time.monotonic() + RETRY_SECONDS
+            if not self.direct:
+                return None                               # (a build that is followed goes on counting meanwhile)
+        else:
+            if answer is not None:
+                (self._snap, self._face), self._down = answer, ""
+                building = bool(self._snap.repo and self._snap.repo.building)
                 self._next = time.monotonic() + (
                     (RUN_WATCH_SECONDS if building else LOOK_SECONDS) if self.direct else
                     (CI_WATCH_SECONDS if building else int(self.values["refresh"]) * 60))
-        elif not self.direct:
-            return None
+            elif not self.direct:
+                return None
         snap = self._snap
         if snap is None:
             return None

@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import subprocess
+import threading
 import urllib.error
 from datetime import date, datetime, timedelta, timezone
 
@@ -270,6 +271,7 @@ class Watch:
     def __init__(self, monkeypatch, direct=True):
         self.at, self.asked, self.reply = 0.0, [], answer("SUCCESS", [])
         monkeypatch.setattr(g, "time", self)
+        monkeypatch.setattr(g, "ASK_WAIT", None)             # every answer is waited for: a frame here has its own loop
         monkeypatch.setattr(g, "_now", lambda: at(self.at))
         monkeypatch.setattr(g, "gh_token", lambda account: "token")
         monkeypatch.setattr(g, "avatar", lambda url: None)
@@ -340,6 +342,45 @@ def test_drawn_the_seconds_are_githubs_and_a_build_counts_on_while_github_is_awa
     assert w.frame(21.01) == ("PENDING", at(151.01)) and "unreachable" in m.status and len(w.asked) == 2
     w.reply = answer("PENDING", [run("tests", "IN_PROGRESS", None, 100)])
     assert w.frame(20.5 + g.RETRY_SECONDS) is not None and m.status == "octo/app running · 1 open PR" and len(w.asked) == 3
+
+
+def test_drawn_a_builds_seconds_count_on_while_github_is_asked(monkeypatch):
+    w = Watch(monkeypatch)
+    m, gate, whole = w.mode, threading.Event(), w.graphql
+    w.reply = answer("PENDING", [run("tests", "IN_PROGRESS", None, 0)])
+    assert w.frame(10) == ("PENDING", at(10))                  # the first answer is waited for: nothing to draw without it
+
+    def slow(token, query, variables):
+        gate.wait(10)
+        return whole(token, query, variables)
+    monkeypatch.setattr(g, "graphql", slow)
+    monkeypatch.setattr(g, "ASK_WAIT", 0.01)
+    w.reply = answer("PENDING", [run("tests", "IN_PROGRESS", None, 0), run("package", "QUEUED", None, None)])
+
+    async def frames():
+        got = []
+        for w.at in (30.01, 31.01, 32.01):                     # a look is due, and GitHub takes its time
+            got.append((await m.frame(), len(m._snap.repo.checks)))
+        gate.set()
+        while not m._asking.done():
+            await asyncio.sleep(0.005)
+        w.at = 33.01
+        got.append((await m.frame(), len(m._snap.repo.checks), m._asking))
+        gate.clear()
+        w.at = 53.02                                           # the next look, and the mode is closed under it
+        got.append((await m.frame(), len(w.asked)))
+        asking = m._asking
+        await m.close()
+        await asyncio.sleep(0.01)
+        gate.set()
+        return got, asking
+
+    got, asking = asyncio.run(frames())
+    assert got[:3] == [(("PENDING", at(seconds)), 1) for seconds in (30.01, 31.01, 32.01)]     # a picture every second
+    assert got[3] == (("PENDING", at(33.01)), 2, None) and got[4] == (("PENDING", at(53.02)), 2) and asking.cancelled()
+    w.reply = answer("SUCCESS", [run("tests", "COMPLETED", "SUCCESS", 0, 50), run("package", "COMPLETED", "SUCCESS", 0, 52)])
+    monkeypatch.setattr(g, "ASK_WAIT", None)
+    assert w.frame(54) == ("SUCCESS", at(54))                  # asked anew by whoever runs it next
 
 
 def test_a_cooler_that_stores_does_not_ask_for_the_jobs_and_is_looked_at_as_seldom_as_before(monkeypatch):
