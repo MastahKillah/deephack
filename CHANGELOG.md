@@ -8,7 +8,7 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
-## Unreleased
+## 0.20.1 (2026-11-29)
 
 - **NBA: the scoreboard follows the game.** With the direct drawing firmware your team's game is asked
   for every five to ten seconds instead of every few minutes. The score and the points per quarter change
