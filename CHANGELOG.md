@@ -8,6 +8,12 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
+## Unreleased
+
+- **NBA: the points per quarter add up to the live score.** ESPN's feed changes the score and the points
+  per quarter a few seconds apart, and for that long after a basket the table under the score disagreed
+  with it. The newer of the two now counts for both, so some baskets also show a few seconds sooner.
+
 ## 0.20.1 (2026-11-29)
 
 - **NBA: the scoreboard follows the game.** With the direct drawing firmware your team's game is asked

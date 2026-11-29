@@ -74,6 +74,26 @@ def live_event(state="in", detail="7:32 - 3rd", period=3, clock="7:32", date="20
             "competitions": [{"competitors": [side("home", "GS", [25, 33, 20], "fdb927"), side("away", "MEM", [30, 41, 12], None)]}]}
 
 
+def test_a_game_that_is_on_has_a_score_and_points_per_period_that_say_the_same():
+    """The feed changes the two some seconds apart, either of them first: the higher is the newer."""
+    def said(score, lines, state="in", period=3):
+        event = live_event(state=state, period=period)
+        home = event["competitions"][0]["competitors"][0]
+        home["score"], home["linescores"] = score, [{"value": float(v)} for v in lines]
+        side = nba.parse_event(event).home
+        return side.score, side.lines
+    assert said("78", [25, 33, 20]) == ("78", (25, 33, 20))
+    assert said("80", [25, 33, 20]) == ("80", (25, 33, 22))               # the score first: the period that is on has them
+    assert said("78", [25, 33, 23]) == ("81", (25, 33, 23))               # the table first
+    assert said("60", [25, 33], period=3) == ("60", (25, 33, 2))          # a period that has no line yet
+    assert said("61", [25, 33], period=4) == ("61", (25, 33, 0, 3))
+    assert said("2", [], period=1) == ("2", ())                           # no table at all: as it is
+    assert said(None, [25, 33, 20]) == (None, (25, 33, 20))
+    assert said("80", [25, 33, 20], state="post") == ("80", (25, 33, 20))  # a game that is over is left as the feed has it
+    away = nba.parse_event(live_event()).away
+    assert (away.score, away.lines) == ("83", (30, 41, 12))
+
+
 def test_parse_live_details():
     g = nba.parse_event(live_event())
     assert g.clock == "7:32" and g.period == 3

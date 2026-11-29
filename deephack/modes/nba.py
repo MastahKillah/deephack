@@ -151,11 +151,26 @@ def _score(value) -> str | None:
     return str(value) if value not in (None, "") else None
 
 
+def _agreed(score: str | None, lines: tuple[int, ...], period: int) -> tuple[str | None, tuple[int, ...]]:
+    """A side's score and its points per period while the game is on, made to say the same. The feed changes
+    the two some six seconds apart, and either of them first (measured on a game, 29 Nov 2026): for that
+    long after a basket the table did not add up to the number above it. The higher of the two is the newer
+    one, so a basket is also known as soon as either has it."""
+    if not lines or score is None or not score.isdigit():
+        return score, lines
+    points, told = int(score), sum(lines)
+    if points > told:
+        lines = lines + (0,) * (period - len(lines))       # a period that has just begun has no line yet
+        lines = lines[:-1] + (lines[-1] + points - told,)
+    return str(max(points, told)), lines
+
+
 def parse_event(event: dict) -> Game | None:
     """Normalise an event from either the scoreboard or a team schedule (their shapes differ slightly)."""
     try:
         comp = event["competitions"][0]
         status = comp.get("status") or event["status"]
+        state, period = status["type"]["state"], int(status.get("period") or 0)
         sides = {}
         for c in comp["competitors"]:
             team = c["team"]
@@ -163,11 +178,14 @@ def parse_event(event: dict) -> Game | None:
             records = c.get("records") or c.get("record") or []
             record = next((r["summary"] for r in records if isinstance(r, dict) and r.get("summary")), None)
             lines = tuple(int(l.get("value") or 0) for l in c.get("linescores") or [] if isinstance(l, dict))
-            sides[c["homeAway"]] = Side(team["abbreviation"], _score(c.get("score")), bool(c.get("winner")), logo,
+            score = _score(c.get("score"))
+            if state == "in":
+                score, lines = _agreed(score, lines, period)
+            sides[c["homeAway"]] = Side(team["abbreviation"], score, bool(c.get("winner")), logo,
                                         record, lines, team.get("color"))
         when = datetime.fromisoformat(event["date"].replace("Z", "+00:00")).astimezone()
         left = status.get("clock")
-        return Game(when, status["type"]["state"], status["type"].get("shortDetail") or "", int(status.get("period") or 0),
+        return Game(when, state, status["type"].get("shortDetail") or "", period,
                     sides["away"], sides["home"], str(status.get("displayClock") or ""),
                     float(left) if isinstance(left, (int, float)) else None, str(event.get("id") or ""))
     except (KeyError, IndexError, TypeError, ValueError):
