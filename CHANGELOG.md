@@ -8,6 +8,13 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
+## Unreleased
+
+- **Ticker: live prices, and up to twenty symbols.** With the direct drawing firmware the prices are
+  asked for every minute while a market is open, and one that changed lights up green or red. Twenty
+  symbols instead of five, five to a page: the pages turn by themselves, or with Next on DeepCool's own
+  firmware. All symbols now come in one request to Yahoo.
+
 ## 0.19.3 (2026-11-28)
 
 - **Scene and Claude Pet each at their own pace on DeepCool's firmware.** The cooler plays an animation
