@@ -14,6 +14,10 @@ Settings; a newer one is offered there when the cooler has an older one.
   asked for every minute while a market is open, and one that changed lights up green or red. Twenty
   symbols instead of five, five to a page: the pages turn by themselves, or with Next on DeepCool's own
   firmware. All symbols now come in one request to Yahoo.
+- **GitHub: a build is followed as it runs.** With the direct drawing firmware the repository is looked
+  at every minute, and every twenty seconds during a build of its default branch. The card shows the
+  time the build has taken, counting, and each job as it finishes, then green or red at the end, and
+  the pump head's lights with it. Times read "2 hours ago" there.
 
 ## 0.19.3 (2026-11-28)
 

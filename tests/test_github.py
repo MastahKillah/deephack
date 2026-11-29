@@ -3,11 +3,11 @@ import io
 import json
 import subprocess
 import urllib.error
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from deephack import device
+from deephack import device, light
 from deephack.modes import github as g
 
 TODAY = date(2026, 11, 19)
@@ -122,18 +122,22 @@ def test_graphql_errors(monkeypatch):
 def test_mode_redraws_only_on_change_and_watches_running_builds(monkeypatch):
     snap = g.parse(RESPONSE, True)
     m = g.GitHub({"account": "octocat", "repo": "octo/app"})
-    monkeypatch.setattr(m, "_load", lambda: (snap, "image"))
+    monkeypatch.setattr(m, "_load", lambda: (snap, None))
+    monkeypatch.setattr(g, "render_github", lambda snap, face, today, now=None: ("image", snap.repo.state, now))
     clock = [0.0]
     monkeypatch.setattr(g.time, "monotonic", lambda: clock[0])
-    assert asyncio.run(m.frame()) == "image" and m.active                 # failing CI: Auto may show it
+    assert asyncio.run(m.frame()) == ("image", "FAILURE", None) and m.active      # failing CI: Auto may show it
     assert m.status == "octo/app failing · 1 open PR"
     assert m._next == 30 * 60
     clock[0] = m._next
     assert asyncio.run(m.frame()) is None                                 # nothing new, no write
     running = g.Snapshot(**{**snap.__dict__, "repo": g.Repo("octo/app", "main", "x", None, "PENDING")})
-    monkeypatch.setattr(m, "_load", lambda: (running, "image 2"))
+    monkeypatch.setattr(m, "_load", lambda: (running, None))
     clock[0] = m._next
-    assert asyncio.run(m.frame()) == "image 2" and m._next == clock[0] + g.CI_WATCH_SECONDS
+    assert asyncio.run(m.frame()) == ("image", "PENDING", None) and m._next == clock[0] + g.CI_WATCH_SECONDS
+    assert m.status == "octo/app running · 1 open PR" and m.tick is None and m.lights is None
+    clock[0] = m._next - 1
+    assert asyncio.run(m.frame()) is None                                 # ... and between two looks, nothing
 
 
 def test_mode_without_a_token(monkeypatch):
@@ -141,3 +145,211 @@ def test_mode_without_a_token(monkeypatch):
     m = g.GitHub({})
     assert asyncio.run(m.frame()) is None
     assert m.status.startswith("No GitHub token") and "gh auth login" in m.placeholder[1]
+
+
+# ------------------------------------------------------------------ a build that is followed (drawn pictures)
+NOON = datetime(2026, 11, 19, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def at(seconds: float) -> datetime:
+    return NOON + timedelta(seconds=seconds)
+
+
+def stamp(seconds: float | None) -> str | None:
+    return None if seconds is None else at(seconds).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run(name, status, conclusion=None, started=0, completed=None) -> dict:
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion,
+            "startedAt": stamp(started), "completedAt": stamp(completed)}
+
+
+def answer(state, nodes=None, headline="Fix the thing") -> dict:
+    """GitHub's answer with this state of the default branch's last commit, and these checks when they were asked for."""
+    rollup = None if state is None else {"state": state, **({} if nodes is None else {"contexts": {"nodes": nodes}})}
+    target = {"messageHeadline": headline, "committedDate": stamp(-30), "statusCheckRollup": rollup}
+    repo = {**RESPONSE["data"]["repository"], "defaultBranchRef": {"name": "main", "target": target}}
+    return {"data": {**RESPONSE["data"], "repository": repo}}
+
+
+def test_the_checks_of_the_last_commit_are_read_with_their_state_and_times():
+    nodes = [run("lint", "COMPLETED", "SUCCESS", 0, 35), run("tests", "IN_PROGRESS", None, 5), run("package", "QUEUED", None, None),
+             run("docs", "COMPLETED", "SKIPPED", 40, 40), run("deploy", "COMPLETED", "CANCELLED", 0, 50), run("notes", "COMPLETED", "NEUTRAL", 0, 1),
+             run("gate", "WAITING", None, None), {"__typename": "StatusContext", "context": "ci/other", "state": "PENDING", "createdAt": stamp(2)},
+             {"__typename": "StatusContext", "context": "ci/coverage", "state": "ERROR", "createdAt": stamp(3)},
+             {"__typename": "Something", "name": "new"}, None]
+    repo = g.parse(answer("PENDING", nodes), True).repo
+    assert [(c.name, c.state) for c in repo.checks] == [
+        ("lint", "passed"), ("tests", "running"), ("package", "queued"), ("docs", "skipped"), ("deploy", "failed"), ("notes", "passed"),
+        ("gate", "queued"), ("ci/other", "running"), ("ci/coverage", "failed")]
+    assert repo.checks[0] == g.Check("lint", "passed", at(0), at(35)) and repo.checks[2].started is None
+    assert repo.building and repo.failed and repo.ended is None and repo.span(at(61.5)) == 61.5 and repo.watched(at(9999))
+    assert g.parse(answer("PENDING"), True).repo.checks == () == g.parse(answer(None), True).repo.checks    # not asked for: none
+
+
+def test_a_build_runs_until_its_last_check_ended_and_is_followed_a_while_longer():
+    done = g.parse(answer("SUCCESS", [run("lint", "COMPLETED", "SUCCESS", 0, 35), run("tests", "COMPLETED", "SUCCESS", 5, 162)]), True).repo
+    assert not done.building and not done.failed and done.ended == at(162) and done.span(at(9999)) == 162
+    assert done.watched(at(162 + g.RESULT_SECONDS - 1)) and not done.watched(at(162 + g.RESULT_SECONDS))
+    late = g.parse(answer("FAILURE", [run("lint", "COMPLETED", "FAILURE", 0, 35), run("tests", "IN_PROGRESS", None, 5)]), True).repo
+    assert late.building and late.failed                      # GitHub says failed as soon as one did: the others run on
+    assert g.Repo("o/a", "main", "x", None, "PENDING").building and not g.Repo("o/a", "main", "x", None, "PENDING").watched(at(0))
+    waiting = g.parse(answer("PENDING", [run("tests", "QUEUED", None, None)]), True).repo
+    assert waiting.building and waiting.span(at(5)) is None and waiting.watched(at(5))
+    assert g.Repo("o/a", "main", "x", None, "SUCCESS", (g.Check("old", "passed", None, None),)).ended is None
+
+
+def test_times_in_words_and_on_githubs_clock():
+    said = [g.ago(NOON, NOON + timedelta(seconds=s)) for s in (-5, 59, 60, 3599, 3600, 7200, 86399, 86400, 2 * 86400, 29 * 86400)]
+    assert said == ["just now", "just now", "1 min ago", "59 min ago", "1 hour ago", "2 hours ago", "23 hours ago", "yesterday",
+                    "2 days ago", "29 days ago"]
+    assert g.ago(NOON, NOON + timedelta(days=30)) == NOON.astimezone().strftime("%d %b %Y")
+    assert [g.stopwatch(s) for s in (-3, 0, 59.9, 60, 754, 3600, 3725)] == ["0:00", "0:00", "0:59", "1:00", "12:34", "1:00:00", "1:02:05"]
+    assert g.skew({"date": "Thu, 19 Nov 2026 12:00:42 GMT"}, NOON) == 42 and g.skew({"date": "Thu, 19 Nov 2026 11:59:00 GMT"}, NOON) == -60
+    assert g.skew({}, NOON) == 0 and g.skew({"date": "soon"}, NOON) == 0 and g.skew({"date": None}, NOON) == 0
+
+
+def test_the_answers_date_is_kept_for_the_clock(monkeypatch):
+    class Reply(io.BytesIO):
+        headers = {"Date": "Thu, 19 Nov 2026 12:00:42 GMT"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(g.urllib.request, "urlopen", lambda req, timeout: Reply(json.dumps({"data": {"viewer": {"login": "me"}}}).encode()))
+    assert g.graphql("t", "{ viewer { login } }", {}) == {"data": {"viewer": {"login": "me"}}, "date": "Thu, 19 Nov 2026 12:00:42 GMT"}
+
+
+def test_render_a_build_that_is_followed():
+    def picture(state, nodes, now, headline="Fix the thing"):
+        return g.render_github(g.parse(answer(state, nodes, headline), True), None, TODAY, now)
+
+    running = [run("lint", "COMPLETED", "SUCCESS", 0, 35), run("tests", "IN_PROGRESS", None, 0), run("package", "QUEUED", None, None)]
+    stored = g.render_github(g.parse(answer("PENDING"), True), None, TODAY)
+    one, two, three = (picture("PENDING", running, at(seconds)) for seconds in (60, 61, 62))
+    assert one.size == stored.size == (device.WIDTH, device.HEIGHT) and one.mode == "RGB"
+    assert len({p.tobytes() for p in (stored, one, two, three)}) == 4            # the seconds count, and it is not the stored one
+    above = (0, 0, device.WIDTH, 350)                                             # who, the heatmap, the counts
+    assert one.crop(above).tobytes() == stored.crop(above).tobytes() == two.crop(above).tobytes()
+    assert one.getpixel((46, 497)) != two.getpixel((46, 497))                     # the dot of the job that runs blinks
+    assert one.getpixel((46, 467)) == two.getpixel((46, 467)) == g.GREEN          # ... and the one that passed is green
+    passed = [run("lint", "COMPLETED", "SUCCESS", 0, 35), run("tests", "COMPLETED", "SUCCESS", 0, 100)]
+    failed = [run("lint", "COMPLETED", "SUCCESS", 0, 35), run("tests", "COMPLETED", "FAILURE", 0, 100)]
+    green, red = picture("SUCCESS", passed, at(110)).getpixel((30, 400)), picture("FAILURE", failed, at(110)).getpixel((30, 400))
+    plain = picture("SUCCESS", passed, at(100 + g.RESULT_SECONDS)).getpixel((30, 400))        # its while is over
+    assert green[1] > green[0] + 10 and green[1] > plain[1] + 10 and red[0] > red[1] + 10 and red[0] > plain[0] + 10
+    assert picture("SUCCESS", passed, at(100 + g.RESULT_SECONDS)).tobytes() != picture("SUCCESS", passed, at(4000)).tobytes()   # "1 hour ago"
+    many = [run(f"job {i}", "IN_PROGRESS" if i % 2 else "COMPLETED", None if i % 2 else "SUCCESS", 0, None if i % 2 else 20) for i in range(30)]
+    assert picture("PENDING", many, at(60)).size == (device.WIDTH, device.HEIGHT)
+    assert picture("PENDING", [run("x" * 300, "IN_PROGRESS")], at(4000), "y" * 300).size == (device.WIDTH, device.HEIGHT)
+    assert picture("PENDING", [run("tests", "QUEUED", None, None)], at(60)).size == (device.WIDTH, device.HEIGHT)
+
+
+def test_the_lights_fill_as_the_jobs_finish_and_are_green_or_red_at_the_end():
+    def lights(state, nodes, now):
+        return g.build_lights(g.parse(answer(state, nodes), True).repo, now)
+
+    amber, dark = light.led(g.AMBER, g.LIGHT_POWER), (0, 0, 0)
+    jobs = [run("a", "COMPLETED", "SUCCESS", 0, 9), run("b", "COMPLETED", "FAILURE", 0, 9), run("c", "IN_PROGRESS"), run("d", "QUEUED")]
+    half = lights("PENDING", jobs, at(60))
+    assert len(half) == light.LIGHTS and half[:3] == [amber] * 3 and half[4:7] == [dark] * 3 and half == half[::-1]   # both sides alike
+    assert lights("PENDING", jobs[2:], at(60))[:2] == [amber, dark]               # none done yet: one light, not none
+    done = [run("a", "COMPLETED", "SUCCESS", 0, 9), run("b", "COMPLETED", "SUCCESS", 0, 50)]
+    assert lights("SUCCESS", done, at(60)) == [light.led(g.GREEN, g.LIGHT_POWER)] * light.LIGHTS
+    assert lights("FAILURE", jobs[:2], at(60)) == [light.led(g.RED, g.LIGHT_POWER)] * light.LIGHTS
+    assert lights("SUCCESS", done, at(50 + g.RESULT_SECONDS)) is None and lights("SUCCESS", None, at(60)) is None
+
+
+class Watch:
+    """A GitHub mode on a cooler that is drawn on (or one that stores, `direct=False`), with the clocks and
+    GitHub's answers set by hand."""
+
+    def __init__(self, monkeypatch, direct=True):
+        self.at, self.asked, self.reply = 0.0, [], answer("SUCCESS", [])
+        monkeypatch.setattr(g, "time", self)
+        monkeypatch.setattr(g, "_now", lambda: at(self.at))
+        monkeypatch.setattr(g, "gh_token", lambda account: "token")
+        monkeypatch.setattr(g, "avatar", lambda url: None)
+        monkeypatch.setattr(g, "graphql", self.graphql)
+        monkeypatch.setattr(g, "render_github", lambda snap, face, today, now=None: (snap.repo.state, now))
+        self.mode = g.GitHub({"account": "octocat", "repo": "octo/app", "refresh": "15"})
+        self.mode.direct = direct
+
+    def monotonic(self) -> float:
+        return 500.0 + self.at
+
+    def graphql(self, token, query, variables):
+        self.asked.append((self.at, variables["jobs"]))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+    def frame(self, at_seconds: float):
+        self.at = at_seconds
+        return asyncio.run(self.mode.frame())
+
+
+def test_drawn_a_build_is_followed_from_its_start_to_green(monkeypatch):
+    w = Watch(monkeypatch)
+    m = w.mode
+    assert w.frame(0) == ("SUCCESS", at(0)) and w.asked == [(0, True)] and not m.active       # the jobs are asked for
+    assert m.status == "octo/app passing · 1 open PR" and m.tick is None and m.lights is None
+    assert w.frame(20) is None and w.frame(29) is None and len(w.asked) == 1                    # "just now" all the while
+    w.reply = answer("PENDING", [run("lint", "IN_PROGRESS", None, 58), run("tests", "QUEUED", None, None)], "A new commit")
+    assert w.frame(60.2) == ("PENDING", at(60.2)) and len(w.asked) == 2                         # looked at every minute
+    assert m.active and m.status == "octo/app running · 1 open PR"
+    assert m.tick == pytest.approx(0.81) and m.lights[:2] == [light.led(g.AMBER, g.LIGHT_POWER), (0, 0, 0)]
+    assert w.frame(60.6) is None                                                                # the same second
+    assert w.frame(61.01) == ("PENDING", at(61.01)) and m.tick == pytest.approx(1.0)            # ... and the next one
+    assert w.frame(62.01) is not None and w.frame(79.01) is not None and len(w.asked) == 2
+    w.reply = answer("PENDING", [run("lint", "COMPLETED", "SUCCESS", 58, 75), run("tests", "IN_PROGRESS", None, 76)], "A new commit")
+    assert w.frame(80.21) is not None and w.asked[-1] == (80.21, True) and len(w.asked) == 3    # every twenty seconds meanwhile
+    assert m.lights[:4] == [light.led(g.AMBER, g.LIGHT_POWER)] * 3 + [light.led(g.AMBER, g.LIGHT_POWER * 0.5)]
+    w.reply = answer("SUCCESS", [run("lint", "COMPLETED", "SUCCESS", 58, 75), run("tests", "COMPLETED", "SUCCESS", 76, 95)], "A new commit")
+    assert w.frame(100.3) == ("SUCCESS", at(100.3)) and len(w.asked) == 4
+    assert m.active and m.tick is None and m.status == "octo/app passing · 1 open PR"           # green, for a while: Auto keeps it up
+    assert m.lights == [light.led(g.GREEN, g.LIGHT_POWER)] * light.LIGHTS and m.lights_fade == g.LIGHT_FADE
+    assert w.frame(101) is None and w.frame(149) is None                                        # nothing counts any more
+    assert w.frame(160.4) is not None and len(w.asked) == 5                                     # every minute again ("3 min ago" by now)
+    assert w.frame(95 + g.RESULT_SECONDS) == ("SUCCESS", at(95 + g.RESULT_SECONDS))             # its while is over: the page as ever
+    assert not m.active and m.lights is None
+    assert w.frame(60 + 2 * 3600) == ("SUCCESS", at(60 + 2 * 3600))                             # "2 hours ago" now, not "1 hour ago"
+
+
+def test_drawn_a_build_that_fails_is_red_and_stays_claimed(monkeypatch):
+    w = Watch(monkeypatch)
+    m = w.mode
+    w.reply = answer("FAILURE", [run("lint", "COMPLETED", "FAILURE", 0, 20), run("tests", "IN_PROGRESS", None, 0)])
+    assert w.frame(30) == ("FAILURE", at(30)) and m.status == "octo/app running · 1 open PR" and m.tick is not None   # the rest runs on
+    w.reply = answer("FAILURE", [run("lint", "COMPLETED", "FAILURE", 0, 20), run("tests", "COMPLETED", "SUCCESS", 0, 45)])
+    assert w.frame(50) is not None and m.lights == [light.led(g.RED, g.LIGHT_POWER)] * light.LIGHTS and m.tick is None
+    assert m.status == "octo/app failing · 1 open PR"
+    assert w.frame(45 + g.RESULT_SECONDS) is not None and m.lights is None and m.active        # failing: Auto may go on showing it
+
+
+def test_drawn_the_seconds_are_githubs_and_a_build_counts_on_while_github_is_away(monkeypatch):
+    w = Watch(monkeypatch)
+    m = w.mode
+    w.reply = {**answer("PENDING", [run("tests", "IN_PROGRESS", None, 100)]), "date": stamp(130) and "Thu, 19 Nov 2026 12:02:10 GMT"}
+    assert w.frame(0) == ("PENDING", at(130))                  # the PC's clock is 130 seconds behind GitHub's
+    w.reply = OSError("offline")
+    assert w.frame(20.5) == ("PENDING", at(150.5)) and "unreachable" in m.status and len(w.asked) == 2
+    assert w.frame(21.01) == ("PENDING", at(151.01)) and "unreachable" in m.status and len(w.asked) == 2
+    w.reply = answer("PENDING", [run("tests", "IN_PROGRESS", None, 100)])
+    assert w.frame(20.5 + g.RETRY_SECONDS) is not None and m.status == "octo/app running · 1 open PR" and len(w.asked) == 3
+
+
+def test_a_cooler_that_stores_does_not_ask_for_the_jobs_and_is_looked_at_as_seldom_as_before(monkeypatch):
+    w = Watch(monkeypatch, direct=False)
+    m = w.mode
+    w.reply = answer("PENDING")
+    assert w.frame(0) == ("PENDING", None) and w.asked == [(0, False)] and m.active and m.tick is None and m.lights is None
+    assert w.frame(g.CI_WATCH_SECONDS - 1) is None and len(w.asked) == 1
+    assert w.frame(g.CI_WATCH_SECONDS) is None and len(w.asked) == 2                            # the same answer: no write
+    w.reply = answer("SUCCESS")
+    assert w.frame(2 * g.CI_WATCH_SECONDS) == ("SUCCESS", None) and not m.active
+    assert w.frame(2 * g.CI_WATCH_SECONDS + 15 * 60 - 1) is None and len(w.asked) == 3
+    assert w.frame(2 * g.CI_WATCH_SECONDS + 15 * 60) is None and len(w.asked) == 4

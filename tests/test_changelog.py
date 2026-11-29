@@ -42,6 +42,9 @@ def test_a_section_is_its_text_and_nothing_of_its_neighbours():
         "First words and more of them.\n\n- an item that goes over two lines\n- the next\n\n"
         "| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nline one\nline two\n```\nafter the code it goes on")
     assert all(len(line) < 400 and not line.startswith("  ") for line in release_notes.notes(deephack.__version__).split("\n"))
+    waiting = re.search(r"^## Unreleased\s*$(.*?)^## ", TEXT, re.MULTILINE | re.DOTALL)        # ... and what is in no release
+    assert waiting is None or all(len(line) < 400 for line in release_notes.unwrap(waiting.group(1).strip()).split("\n")), \
+        "an item under Unreleased is too long for a line of a release's notes: say it shorter"     # yet: found before its day
     assert release_notes.notes("1.1.9", text) == "Older."
     with pytest.raises(ValueError, match="no section for 1.3.0"):
         release_notes.notes("1.3.0", text)
