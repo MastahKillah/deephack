@@ -211,6 +211,16 @@ def _notes(comp: dict) -> tuple:
     return tuple(out)
 
 
+def _counted(score: str | None, goals: int) -> str | None:
+    """Football while the match is on: a side's score is at least the goals the feed has filed for it. The two
+    are changed apart, as basketball's score and points per quarter are (_agreed): on a match of 30 Nov 2026 a
+    goal's scorer stood under a score of 0 – 0 for ten seconds. The goals filed add up to the score in every
+    finished match looked at (_notes), so the higher of the two is the newer."""
+    if score is None or not score.isdigit():
+        return score
+    return str(max(int(score), goals))
+
+
 def parse_event(event: dict, league: League = NBA) -> Game | None:
     """Normalise an event from either the scoreboard or a team schedule (their shapes differ slightly)."""
     try:
@@ -220,6 +230,7 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
         state, period = kind["state"], int(status.get("period") or 0)
         if state == "post" and kind.get("completed") is False:
             state = "off"                                  # called off or put off: no result, and not to come
+        notes = () if league.sport.table else _notes(comp)
         sides = {}
         for c in comp["competitors"]:
             team = c["team"]
@@ -230,6 +241,8 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
             score = _score(c.get("score"))
             if state == "in":
                 score, lines = _agreed(score, lines, period)
+                if notes:
+                    score = _counted(score, sum(1 for note in notes if note[0] == c["homeAway"]))
             number = str(team.get("id") or "")
             key = league.key_of(number, team["abbreviation"])
             sides[c["homeAway"]] = Side(team["abbreviation"], score, bool(c.get("winner")), logo,
@@ -239,7 +252,7 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
         return Game(when, state, kind.get("shortDetail") or "", period,
                     sides["away"], sides["home"], str(status.get("displayClock") or ""),
                     float(left) if isinstance(left, (int, float)) else None, str(event.get("id") or ""),
-                    league, str(kind.get("name") or ""), () if league.sport.table else _notes(comp),
+                    league, str(kind.get("name") or ""), notes,
                     (event.get("season") or {}).get("type") == 3)
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return None

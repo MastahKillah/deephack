@@ -67,6 +67,11 @@ def test_a_football_match_has_the_home_team_first_the_feeds_minute_and_its_goals
     assert [s.abbr for s in nba.sides(match)] == ["LIV", "EVE"] and nba.versus(match) == "LIV v EVE"
     assert nba.score_line(match) == "LIV 2 – 1 EVE" and nba.live_label(match) == "67'"
     assert (match.home.id, match.away.id, match.home.key) == ("364", "368", "")
+    # the feed files a goal and changes the score some seconds apart: while the match is on, a goal filed counts
+    early = dict(detail="5'", shown="5'", home=("LIV", "364", "0"), away=("EVE", "368", "0"), details=[goal("368", "5'", "D. Szoboszlai")])
+    assert nba.score_line(event(PREMIER, **early)) == "LIV 0 – 1 EVE"
+    assert nba.score_line(event(PREMIER, **{**early, "home": ("LIV", "364", "2")})) == "LIV 2 – 1 EVE"     # the score first
+    assert nba.score_line(event(PREMIER, state="post", **early)) == "LIV 0 – 0 EVE"                        # a result is the feed's
     at_half = event(PREMIER, detail="HT", period=1, shown="45'", name="STATUS_HALFTIME")
     assert nba.on_break(at_half) and nba.at_half(at_half) and nba.live_label(at_half) == "HT"
     assert nba.ask_pace(at_half, 1.0) == nba.HALF_ASK and nba.ask_pace(match, 1.0) == nba.LIVE_QUICK
