@@ -780,6 +780,7 @@ class MainWindow(QMainWindow):
                     clear(item.layout())
         clear(lay)
         values = self.config.mode_settings(cls.id)
+        whole = {s.key: values.get(s.key, s.default) for s in cls.settings}      # (for lists that go by other settings)
         taken = self._claims(cls.id)[1]
         if cls.actions:                          # what the mode can be told to do: a button each
             across = len(cls.actions) if len(cls.actions) <= 3 else 2        # (four in a row are wider than the column)
@@ -816,7 +817,7 @@ class MainWindow(QMainWindow):
                 box = ComboBox()
                 box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
                 box.setMinimumContentsLength(12)      # long entries must not widen the column
-                for value, text in s.choices:
+                for value, text in (s.options(whole) if s.options is not None else s.choices):
                     box.addItem(text, value)
                 box.setCurrentIndex(max(0, box.findData(current)))
                 box.currentIndexChanged.connect(lambda _i, b=box, key=s.key: self._set_setting(cls.id, key, b.currentData()))
@@ -857,11 +858,15 @@ class MainWindow(QMainWindow):
         if self.config.mode_settings(mode_id).get(key, None) == value:
             return
         self.config.set_mode_setting(mode_id, key, value)
+        setting = next((s for s in BY_ID[mode_id].settings if s.key == key), None)
+        resets = setting.resets if setting is not None else ()
+        for other in BY_ID[mode_id].settings:    # what went by the old value: back to its default (another league's team)
+            if other.key in resets:
+                self.config.set_mode_setting(mode_id, other.key, other.default)
 
         def uses(target: str) -> bool:           # Auto, for one, runs the other modes with their own settings
             return target == mode_id or (target in BY_ID and mode_id in BY_ID[target].reads)
 
-        setting = next((s for s in BY_ID[mode_id].settings if s.key == key), None)
         key_setting = setting is not None and setting.kind == "shortcut"
         if setting is not None and (setting.live or key_setting):
             self.engine.mode_value(mode_id, key, value)      # the running mode goes on, with the new value
@@ -870,10 +875,10 @@ class MainWindow(QMainWindow):
                 self.engine.reload_mode()
             if self._viewing != self._live and uses(self._viewing):
                 self.engine.reload_preview()
-        if key_setting:                          # (the page anew: what it says about the keys may have changed)
-            if mode_id == self._live:
-                self.sync_hotkeys()
-            QTimer.singleShot(0, lambda: self._viewing == mode_id and self._build_settings(BY_ID[mode_id]))
+        if key_setting and mode_id == self._live:
+            self.sync_hotkeys()
+        if key_setting or resets:                # (the page anew: what it says about the keys may have changed, or
+            QTimer.singleShot(0, lambda: self._viewing == mode_id and self._build_settings(BY_ID[mode_id]))   # a list)
 
     def _set_enabled(self, on: bool) -> None:
         self.config.set("enabled", on)

@@ -61,7 +61,7 @@ BACKGROUNDS = {
 DANCE_LOUD = ((118, 54, 130), (54, 27, 64))      # the dance's background at the loudest bass
 GLOWS = 8                                        # steps from the quiet background to that one
 
-REACTIONS = (("working", "Claude working"), ("music", "Music playing"), ("night", "Bedtime"), ("nba", "NBA result"))
+REACTIONS = (("working", "Claude working"), ("music", "Music playing"), ("night", "Bedtime"), ("nba", "Your team's result"))
 DEFAULT_REACTIONS = "working,music,night,nba"
 MUSIC_CHECK = 2.0                    # seconds between looks at the media session
 MUSIC_SETTLE, MUSIC_LINGER = 8.0, 90.0
@@ -175,9 +175,11 @@ def team_result(team: str, past: list[nba.Game], now: datetime | None = None) ->
     now = now or datetime.now().astimezone()
     if now - game.when > timedelta(hours=nba.GAME_HOURS + RESULT_HOURS):
         return None
-    ours, theirs = (game.home, game.away) if game.home.abbr == team else (game.away, game.home)
-    if ours.abbr != team:
+    ours, theirs = (game.home, game.away) if nba._key(game.home) == team else (game.away, game.home)
+    if nba._key(ours) != team:
         return None
+    if not (ours.winner or theirs.winner) and nba._points(ours.score) == nba._points(theirs.score):
+        return None                                      # it ended level (football): nothing to cheer or sulk about
     won = ours.winner or (not theirs.winner and nba._points(ours.score) > nba._points(theirs.score))
     r, g, b = nba._rgb(ours.color, ACCENT)
     if r + g + b < 240:                                  # navy, black, ...: lift it towards white
@@ -605,7 +607,7 @@ class Tamagotchi(Mode):
     settings = (
         Setting("reacts", "Reacts to", "order", DEFAULT_REACTIONS, REACTIONS,
                 hint="Drag to reorder, untick to ignore. The first one that applies decides what the pet does; "
-                     "otherwise its mood follows your plan limits. NBA results are for the team picked on the NBA "
+                     "otherwise its mood follows your plan limits. Results are for the team picked on the Sports "
                      "page and last 12 hours after the final."),
         Setting("bedtime", "Bedtime", "choice", "23-7",
                 (("22-6", "22:00 to 6:00"), ("23-7", "23:00 to 7:00"), ("0-8", "0:00 to 8:00"), ("1-9", "1:00 to 9:00"))),
@@ -620,10 +622,10 @@ class Tamagotchi(Mode):
                      "direct drawing firmware; on DeepCool's own the pet keeps its own colours."),
     )
 
-    def __init__(self, values=None, team: str = "all", listener=None):
+    def __init__(self, values=None, team: str = "all", listener=None, league: nba.League = nba.NBA):
         super().__init__(values)
         self.reactions = [r for r, on in parse_order(self.values["reacts"], [r for r, _ in REACTIONS]) if on]
-        self.team = team
+        self.team, self.league = team, league
         self.listener = listener or LISTENER
         self.snapshot = config_dir() / SNAPSHOT_NAME
         self.placeholder = ("Claude Pet", "Waking up…")
@@ -648,7 +650,10 @@ class Tamagotchi(Mode):
 
     @classmethod
     def build(cls, settings) -> Tamagotchi:
-        return cls(settings(cls.id), team=settings(nba.Nba.id).get("team", "all"))
+        picked = settings(nba.Nba.id)
+        league = nba.BY_KEY.get(picked.get("league"), nba.NBA)
+        team = picked.get("team", "all")
+        return cls(settings(cls.id), team=team if league.team(team) is not None else "all", league=league)
 
     async def _music_on(self, now: float) -> bool:
         if now >= self._next_music:
@@ -669,7 +674,7 @@ class Tamagotchi(Mode):
                     if game is not None and game.state == "post":
                         self._past = [*self._past, game][-2:]
                 else:
-                    self._past, upcoming = await asyncio.to_thread(lambda: nba.pick(nba.fetch_games(self.team)))
+                    self._past, upcoming = await asyncio.to_thread(lambda: nba.pick(nba.fetch_games(self.team, self.league)))
                     self._live = nba.live_candidate(upcoming)
                 self._next_nba = now + (NBA_LIVE_CHECK if self.direct and self._live is not None else NBA_CHECK)
             except (OSError, ValueError):

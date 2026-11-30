@@ -132,7 +132,7 @@ def test_mode_switches_to_the_scoreboard_while_the_team_plays(tmp_path, monkeypa
     tip = datetime.now(timezone.utc) - timedelta(hours=1)
     schedule = [nba.parse_event(scoreboard_event(tip.strftime("%Y-%m-%dT%H:%MZ"), "pre", home=("GS", None, False), away=("MEM", None, False)))]
     feed = {"live": nba.parse_event(live_event(date=tip.strftime("%Y-%m-%dT%H:%MZ")))}
-    monkeypatch.setattr(nba, "fetch_games", lambda team: schedule)
+    monkeypatch.setattr(nba, "fetch_games", lambda team, league=None: schedule)
     monkeypatch.setattr(nba, "fetch_live", lambda team, game: feed["live"])
 
     m = nba.Nba({"team": "GS", "live": "5"})
@@ -273,7 +273,7 @@ class Follow:
         monkeypatch.setattr(nba, "ASK_WAIT", None)                # every answer is waited for: a frame here has its own loop
         tip = datetime.now(timezone.utc) - timedelta(hours=1)
         self.schedule = [nba.parse_event(scoreboard_event(tip.strftime("%Y-%m-%dT%H:%MZ"), "pre", home=("GS", None, False), away=("MEM", None, False)))]
-        monkeypatch.setattr(nba, "fetch_games", lambda team: self.schedule)
+        monkeypatch.setattr(nba, "fetch_games", lambda team, league=None: self.schedule)
         monkeypatch.setattr(nba, "fetch_live", lambda team, game: self.says)
         self.mode = nba.Nba({"team": "GS", "live": "5"})
         self.mode.direct = direct
@@ -433,5 +433,5 @@ def test_a_cooler_that_stores_is_not_followed_and_the_leagues_page_moves_on_one_
         league = nba.Nba({"team": "all"})
         league.direct = direct
         on = [replace(f.says, when=datetime.now().astimezone() - timedelta(hours=1))]
-        monkeypatch.setattr(nba, "fetch_games", lambda team: on)
+        monkeypatch.setattr(nba, "fetch_games", lambda team, league=None: on)
         assert asyncio.run(league.frame()) is not None and league._next - f.at == pace and league._watch is None

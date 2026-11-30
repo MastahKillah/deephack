@@ -10,6 +10,7 @@ description and keep `active` up to date in `frame()`; the Auto mode gives them 
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -88,6 +89,11 @@ class Setting:
     action: str = ""               # kind "shortcut": which of the mode's `actions` the key is for
     live: bool = False             # the running mode reads it at every frame: a change reaches it as it is, and the
                                    # mode is not started anew for it (the loudness of a video that is playing)
+    options: Callable[[dict], tuple] | None = None     # kind "choice": the choices, when they go by the mode's other
+                                   # settings (the teams of the league that is picked). It is given all of the
+                                   # mode's values; `choices` is what they are by default
+    resets: tuple[str, ...] = ()   # settings of the mode that go back to their default when this one changes (a
+                                   # team of the league that was picked before)
 
 
 def parse_order(value: str, ids: list[str]) -> list[tuple[str, bool]]:

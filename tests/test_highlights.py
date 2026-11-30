@@ -109,8 +109,8 @@ def make(tmp_path, monkeypatch, values=None, found=WHOLE, ended=3.0, direct=True
     """The mode with BOS picked, whose game ended `ended` hours ago, and a search that finds `found`."""
     game = nba.Game(datetime.now().astimezone() - timedelta(hours=ended), "post", "Final", 4, side("BOS", 87), side("GS", 88))
     world = SimpleNamespace(game=game, searched=[], reels=[], found=found)
-    monkeypatch.setattr(nba, "fetch_games", lambda team: [world.game])
-    monkeypatch.setattr(nba, "logo", lambda side, size: None)
+    monkeypatch.setattr(nba, "fetch_games", lambda team, league=None: [world.game])
+    monkeypatch.setattr(nba, "logo", lambda side, size, league=None: None)
 
     def find(away, home, day):
         world.searched.append((away, home, day))

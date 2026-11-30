@@ -592,3 +592,28 @@ def test_a_newer_firmware_patch_is_said_once_in_the_tray(window):
     window.show_notice("firmware")
     assert window._pages.currentIndex() == 1
 
+
+
+def test_the_list_of_teams_goes_by_the_league_and_a_team_of_the_old_league_is_dropped(window):
+    """Issue #68: a list of choices that depends on another setting, and one that goes back with it."""
+    from PySide6.QtWidgets import QComboBox
+
+    def boxes():
+        settled(window)
+        return [box for box in window._settings_card.findChildren(QComboBox) if box.isVisible()][:2]
+
+    window.config.set_mode_setting("nba", "team", "GS")
+    window.view_mode("nba")
+    league, team = boxes()
+    assert league.currentData() == "nba" and team.currentData() == "GS" and team.count() == 31
+    window.asked.clear()
+    league.setCurrentIndex(league.findData("eng.1"))
+    saved = window.config.mode_settings("nba")
+    assert (saved["league"], saved["team"]) == ("eng.1", "all")          # a Premier League without the Warriors
+    league, team = boxes()                                               # the page was built anew
+    assert league.currentData() == "eng.1" and team.currentData() == "all" and team.count() == 21
+    assert team.findData("LIV") > 0 and team.findData("GS") == -1
+    team.setCurrentIndex(team.findData("LIV"))
+    assert window.config.mode_settings("nba")["team"] == "LIV"
+    league, team = boxes()
+    assert team.currentData() == "LIV" and team.count() == 21            # (picking a team resets nothing)

@@ -294,7 +294,7 @@ def test_drawn_pet_watches_the_game_for_its_final(monkeypatch):
     asked = []
     live = _event(1, "in", 60, 58)
     final = [None]
-    monkeypatch.setattr(nba, "fetch_games", lambda team: asked.append("schedule") or [live])
+    monkeypatch.setattr(nba, "fetch_games", lambda team, league=None: asked.append("schedule") or [live])
     monkeypatch.setattr(nba, "fetch_live", lambda team, game: asked.append("live") or final[0] or live)
     m, world, step, run = _drawn_pet(monkeypatch, reacts="nba,-working,-music,-night", team="GS")
     assert step()[0] == "happy" and asked == ["schedule"]
