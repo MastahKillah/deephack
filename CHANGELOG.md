@@ -8,7 +8,7 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
-## Unreleased
+## 0.22.1 (2026-12-01)
 
 - **Firmware: a stronger warning before an install.** On another owner's MYSTIQUE 360 ARGB (firmware
   2.71) the install left the screen dark and the cooler off USB, with DeepCool's own 2.70 too. It came
