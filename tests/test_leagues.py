@@ -277,9 +277,9 @@ def test_drawn_a_football_match_is_followed_minute_by_minute_and_a_goal_is_lit(t
     f.says = replace(f.says, state="post", detail="FT", clock="90'+5'", status="STATUS_FULL_TIME")
     over = f.frame(nba.LIVE_QUICK + 0.1)
     assert m.status == "FINAL LIV 1 – 1 EVE" and over.whole.tobytes() == nba.render_live("LIV", f.says, final=True).tobytes()
-    assert not asyncio.run(m._highlights()) and m._noted() == ""                                # the NBA's only, so far
+    assert not asyncio.run(m._highlights()) and m._noted() == ""                                # not football's, so far
     m.act("highlights")                                                                         # and the button says so
-    assert not asyncio.run(m._highlights()) and "NBA only" in m._noted() and not m._asked
+    assert not asyncio.run(m._highlights()) and "the NBA, the NHL and the NFL, so far" in m._noted() and not m._asked
 
 
 def play(words="1st & 10 at CAR 28", has="29", kind="Rush", result=None, red=False, by="29"):
@@ -363,6 +363,22 @@ def test_an_nfl_game_has_its_down_and_who_has_the_ball(tmp_path, monkeypatch):
     f.says = says(words="", has=None, kind="Field Goal Good", result="FG")
     f.frame(nba.LIVE_QUICK + 0.1)
     assert f.mode.status == "LIVE CAR 3 – 0 TB · Q1 · 10:00"
+
+
+def test_the_week_of_an_nfl_game_and_the_playoffs_in_either_shape_of_the_feed():
+    """Its highlights are titled by them (issue #75). Probed 1 Dec 2026: the scoreboard has `season.type`, a team's
+    list of games `seasonType.type` and a `season` without one."""
+    def of(**parts):
+        game = nba.parse_event({**feed(state="post", completed=True, **TAMPA), **parts}, NFL)
+        return game.week, game.playoff
+    assert of(week={"number": 12}, season={"year": 2026, "type": 2, "slug": "regular-season"}) == (12, False)     # the scoreboard
+    assert of(week={"number": 15, "text": "Week 15"}, season={"year": 2026, "displayName": "2026"},
+              seasonType={"id": "2", "type": 2, "name": "Regular Season"}) == (15, False)                         # a team's list
+    assert of(week={"number": 1}, season={"year": 2025, "type": 3, "slug": "post-season"}) == (1, True)
+    assert of(week={"number": 2, "text": "Divisional Round"}, season={"year": 2025}, seasonType={"type": 3}) == (2, True)
+    assert of(week={"number": 1}, season={"year": 2026, "type": 1}) == (0, False)        # before the season: not the season's week 1
+    assert of(season={"year": 2026, "type": 2}) == (0, False) and of(week={"number": "x"}, season={"type": 2}) == (0, False)
+    assert event(NHL, season=3).playoff and not event(NHL).playoff and event(NHL).week == 0
 
 
 def test_a_team_of_another_league_is_all_teams_of_the_one_picked(tmp_path, monkeypatch):

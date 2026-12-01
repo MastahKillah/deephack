@@ -20,11 +20,11 @@ on that team's side with it. The final score stays for ten minutes, then the lis
 Data and logos come from ESPN's public (undocumented) scoreboard feed. Logos are downloaded on first use
 and cached in %APPDATA%\\deephack\\cache, a folder for each league; nothing is bundled with the app.
 
-**Highlights** (a setting, off unless switched on; needs the direct drawing firmware; the NBA only). When the
-picked team's game is over, its highlights are looked for on YouTube (highlights.py: both teams and the day in
-the title, or none), every ten minutes until they are there, and played once, between the final score
-above and the points per quarter below. Then the scores are back. The "Highlights" button plays the
-last game's again, or ends them.
+**Highlights** (a setting, off unless switched on; needs the direct drawing firmware; the NBA, the NHL and the
+NFL: issue #75). When the picked team's game is over, its highlights are looked for on YouTube (highlights.py:
+both teams and the day in the title, or the NFL's season and week, or none), every ten minutes until they
+are there, and played once, between the final score above and the points per period below. Then the
+scores are back. The "Highlights" button plays the last game's again, or ends them.
 """
 from __future__ import annotations
 
@@ -82,8 +82,7 @@ REEL_TOP, REEL_SIZE = 176, (W, 270)       # where the video is on its page: the 
 REEL_PART = 288          # rows of the page that change while it plays: the video and the line under it. A multiple
                          # of 16, so that a cooler that can is sent these rows only (base.Part)
 
-TEAMS = tuple((team.key, team.name) for team in NBA.teams)        # the NBA's, for its highlights
-TEAM_NAMES = dict(TEAMS)
+TEAMS = tuple((team.key, team.name) for team in NBA.teams)        # the NBA's, as they always were
 # what the feed calls a game that stands still (status.type.name), whatever words it has for it
 BREAKS = ("STATUS_HALFTIME", "STATUS_END_PERIOD", "STATUS_DELAYED", "STATUS_RAIN_DELAY", "STATUS_SUSPENDED",
           "STATUS_END_OF_REGULATION", "STATUS_END_OF_EXTRATIME")
@@ -133,6 +132,8 @@ class Game:
     down: str = ""          # the NFL, between two plays: "1st & 10 at CAR 28", as the feed writes it
     ball: str = ""          # ... and who has the ball: home | away
     red: bool = False       # ... inside the other team's 20 yards
+    week: int = 0           # the NFL: the feed's number for the week of the season, or of the playoffs (its
+                            # highlights are titled by it); 0 before the season
 
 
 def sides(game: Game) -> tuple[Side, Side]:
@@ -263,6 +264,15 @@ def _down(comp: dict, state: str, status: str, period: int) -> tuple[str, str, b
     return words, where.get(str(has), ""), bool(s.get("isRedZone"))
 
 
+def _season(event: dict) -> tuple[bool, int]:
+    """Whether a game is of the playoffs, and the feed's number for its week (the NFL's: of the season, or of
+    the playoffs; 0 before the season, and where there are no weeks). Which part of the season it is, the
+    scoreboard says under `season` and a team's list of games under `seasonType`."""
+    part = (event.get("seasonType") or {}).get("type") or (event.get("season") or {}).get("type")
+    week = (event.get("week") or {}).get("number")
+    return part == 3, week if part in (2, 3) and isinstance(week, int) else 0
+
+
 def parse_event(event: dict, league: League = NBA) -> Game | None:
     """Normalise an event from either the scoreboard or a team schedule (their shapes differ slightly)."""
     try:
@@ -292,11 +302,12 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
         when = datetime.fromisoformat(event["date"].replace("Z", "+00:00")).astimezone()
         left = status.get("clock") if league.sport.counts_down else None
         down = _down(comp, state, str(kind.get("name") or ""), period) if league.sport.downs else ("", "", False)
+        playoff, week = _season(event)
         return Game(when, state, kind.get("shortDetail") or "", period,
                     sides["away"], sides["home"], str(status.get("displayClock") or ""),
                     float(left) if isinstance(left, (int, float)) else None, str(event.get("id") or ""),
                     league, str(kind.get("name") or ""), notes,
-                    (event.get("season") or {}).get("type") == 3, _cup(event, league), *down)
+                    playoff, _cup(event, league), *down, week)
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return None
 
@@ -455,7 +466,18 @@ def played_on(game: Game) -> date:
 
 
 def reel_key(game: Game) -> str:
-    return f"{played_on(game)}:{game.away.abbr}@{game.home.abbr}"
+    """What a game's highlights are kept under. The NBA's as they always were; another league's with its
+    name (Carolina at Tampa Bay is a game of the NFL and of the NHL)."""
+    of = "" if game.league is NBA else f"{game.league.key}:"
+    return f"{of}{played_on(game)}:{game.away.abbr}@{game.home.abbr}"
+
+
+def asked_for(game: Game) -> highlights.Played:
+    """A finished game as its highlights are looked for: the teams by their full names."""
+    def name(side: Side) -> str:
+        team = game.league.team(_key(side))
+        return team.name if team is not None else side.abbr
+    return highlights.Played(name(game.away), name(game.home), played_on(game), game.league.key, game.week, game.playoff)
 
 
 # ------------------------------------------------------------------ logos
@@ -764,7 +786,7 @@ def render_reel(team: str, game: Game) -> Image.Image:
     """The page a finished game's highlights play on: the teams and the final score above, room for the
     video in the middle, the points per period below (as on the scoreboard)."""
     board = render_live(team, game)
-    ours = game.away if game.away.abbr == team else game.home
+    ours = game.away if _key(game.away) == team else game.home
     tint = _rgb(ours.color, BG_TOP)
     img = render.vertical_gradient(tuple(round(c * 0.45 + b * 0.55) for c, b in zip(tint, BG_TOP)), BG_BOTTOM).convert("RGBA")
     img.paste(board.crop((0, 468, W, H)), (0, 468))
@@ -772,7 +794,7 @@ def render_reel(team: str, game: Game) -> Image.Image:
     f = render.font
     a, h = _points(game.away.score), _points(game.home.score)
     for side, cx, behind in ((game.away, 60, a < h), (game.home, W - 60, h < a)):
-        mark = logo(side, 76)
+        mark = logo(side, 76, game.league)
         if mark is not None:
             img.alpha_composite(mark, (cx - mark.width // 2, 22 + (76 - mark.height) // 2))
             d = ImageDraw.Draw(img)
@@ -825,12 +847,13 @@ class Nba(Mode):
                      "firmware each update is a write to the cooler's flash, hence the minutes. With the direct "
                      "drawing firmware the scoreboard follows the game whichever of them is picked: the feed is "
                      "asked every five to ten seconds, the clock runs, and a score lights up in its team's colour."),
-        Setting("highlights", "After your team's game (NBA)", "choice", "off",
+        Setting("highlights", "After your team's game (NBA, NHL, NFL)", "choice", "off",
                 (("off", "The score"), ("play", "Its highlights, once, when YouTube has them")), live=True,
-                hint="Looked for every ten minutes after the final: a video that names both teams and the day, the "
-                     "whole game's if there is one, from the NBA or another channel YouTube has verified. Then the "
-                     "scores again. The Highlights button plays the last game's any time, or ends them. Needs the "
-                     "direct drawing firmware. For the NBA only, so far."),
+                hint="Looked for every ten minutes after the final: a video that names both teams and the day (the "
+                     "NFL's: the season and the week), the whole game's if there is one, from the league's own "
+                     "channel where it has every game (the NHL, the NFL), else from any channel YouTube has "
+                     "verified. Then the scores again. The Highlights button plays the last game's any time, or "
+                     "ends them. Needs the direct drawing firmware. Not for football and the WNBA, so far."),
         video.SOUND,
         Setting("highlights_key", "Key for the highlights", "shortcut", "", action="highlights",
                 hint="Plays the last game's highlights, or ends them: whatever window is in front, while this mode "
@@ -939,10 +962,11 @@ class Nba(Mode):
     async def _highlights(self) -> bool:
         """Look for the last game's highlights when they are due, and start them. True while they play."""
         game = self._last_game()
-        if self._asked and self.league is not NBA:                          # the button, with another league picked
-            self._tell(" · highlights are for the NBA only, so far")
-        if game is None or not self.direct or self.league is not NBA:      # (how its videos are named is all the
-            if self._reel is not None:                                      # search knows: highlights.py)
+        known = self.league.key in highlights.RULES                         # (how a league's videos are named is all
+        if self._asked and not known:                                       # the search knows: highlights.py)
+            self._tell(" · highlights are for the NBA, the NHL and the NFL, so far")       # the button, with another picked
+        if game is None or not self.direct or not known:
+            if self._reel is not None:
                 self._end_reel(False)
             self._asked = False
             return False
@@ -969,9 +993,7 @@ class Nba(Mode):
                     self._tell(" · no highlights on YouTube yet")
             elif self._looking is None and now >= self._next_look:
                 self._tell(" · looking for the highlights")
-                self._looking = asyncio.ensure_future(asyncio.to_thread(
-                    self._find, TEAM_NAMES.get(game.away.abbr, game.away.abbr), TEAM_NAMES.get(game.home.abbr, game.home.abbr),
-                    played_on(game)))
+                self._looking = asyncio.ensure_future(asyncio.to_thread(self._find, asked_for(game)))
         if not link:
             return False
         self._note = ""

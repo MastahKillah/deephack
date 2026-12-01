@@ -10,6 +10,10 @@ Settings; a newer one is offered there when the cooler has an older one.
 
 ## Unreleased
 
+- **Sports: highlights after an NHL or an NFL game too.** What the NBA had: with the setting on, your
+  team's finished game plays its highlights once, from the league's own YouTube channel. Tried on 51 NHL
+  and 29 NFL games: every one found, none of another game. The NFL's are told by their season and week,
+  its playoffs by their round.
 - **Sports: an NFL game shows its down and distance.** Under the score stands where the next play begins
   ("2nd & 8 at CAR 30", in red inside the 20), with a small ball beside the team that has it. It is as
   new as the feed, which changes once a play; after a score there is none until the kick-off.
