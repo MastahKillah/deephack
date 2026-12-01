@@ -9,7 +9,9 @@ All of them come from ESPN's public (undocumented) feed, which has one shape for
 - **football** (soccer): the home team is named first; a match can end level; the clock counts up and is
   given as the feed writes it (`67'`, `90'+6'`); there are no points per period, but the goals with their
   minute and scorer; a team's games are asked for by its number, and those played and those to come are
-  two requests; a match that was called off is "post" and not completed
+  two requests; a match that was called off is "post" and not completed. A club plays in several
+  competitions at once: `soccer/all/teams/{number}/schedule` has its matches of all of them, each with a
+  `league` that says which, and a match's own address answers under any league's path (probed 1 Dec 2026)
 
 Each league's teams are in league_teams.py, written from the feed by tools/espn_teams.py: football's
 change with promotion and relegation, once a season.
@@ -36,7 +38,8 @@ class Sport:
     table: bool = True             # points per period under the score; else what was scored, and by whom
     goal: str = ""                 # what stands over a score that has just gone up; empty: by how much ("+3")
     long_breaks: bool = False      # every break between periods is a long one (an intermission), not only the half
-    by_number: bool = False        # a team's games are asked for by its number, in two requests
+    by_number: bool = False        # a team's games are asked for by its number, in two requests, and are those
+                                   # of all its competitions
 
 
 BASKETBALL = Sport("basketball", 4, 2.5, 5, tenths=True)
@@ -70,11 +73,20 @@ class League:
     def team(self, key: str) -> Team | None:
         return _by_key(self.key).get(key)
 
+    @property
+    def wide(self) -> str:
+        """Where the sport's teams are asked for whichever competition a game is of (football)."""
+        return SITE + self.sport.name + "/all/"
+
     def key_of(self, number: str, abbr: str) -> str:
         """What a team of the feed is called in the settings: by its number when the league's list has it
-        (two teams of a league can share an abbreviation), else its abbreviation."""
+        (two teams of a league can share an abbreviation), else its abbreviation. A football club that is not
+        of the league (the other side of a cup tie) is told apart by its number as well: Europe has more
+        clubs than abbreviations."""
         team = _by_id(self.key).get(number)
-        return team.key if team is not None else abbr
+        if team is not None:
+            return team.key
+        return f"{abbr}.{number}" if self.sport.by_number and number else abbr
 
     def period_name(self, period: int, playoff: bool = False) -> str:
         sport = self.sport

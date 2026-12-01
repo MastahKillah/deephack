@@ -11,9 +11,9 @@ Settings; a newer one is offered there when the cooler has an older one.
 ## Unreleased
 
 - **Sports: the NBA mode knows more leagues.** The NFL, the NHL, the WNBA and ten of football's, from the
-  Premier League to the Champions League. Pick a league, then a team or all of them. The live scoreboard
-  follows each as it does the NBA; football shows its goals with minute and scorer. The mode is called
-  Sports now, and what you had picked stays.
+  Premier League to the Champions League. Pick a league, then a team or all of them; a club's page has
+  its cup ties and European nights too. The live scoreboard follows each; football shows its goals with
+  minute and scorer. The mode is called Sports now, and what you had picked stays.
 - **NBA: the points per quarter add up to the live score.** ESPN's feed changes the score and the points
   per quarter a few seconds apart, and for that long after a basket the table under the score disagreed
   with it. The newer of the two now counts for both, so some baskets also show a few seconds sooner.

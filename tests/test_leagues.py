@@ -13,8 +13,9 @@ from deephack.modes.leagues import BY_KEY, LEAGUES, NBA
 NFL, NHL, PREMIER, EUROPA = BY_KEY["nfl"], BY_KEY["nhl"], BY_KEY["eng.1"], BY_KEY["uefa.europa"]
 
 
-def event(league, state="in", detail="", period=1, clock=None, shown="", name="", home=("LIV", "364", "2"), away=("EVE", "368", "1"),
-          lines=((), ()), details=(), completed=None, date="2026-11-29T16:30Z", number="700", season=2):
+def feed(state="in", detail="", period=1, clock=None, shown="", name="", home=("LIV", "364", "2"), away=("EVE", "368", "1"),
+         lines=((), ()), details=(), completed=None, date="2026-11-29T16:30Z", number="700", season=2, of=None):
+    """A game as the feed has it. `of`: the competition, as a team's list of games names it."""
     def side(which, team, line):
         return {"homeAway": which, "score": team[2], "winner": False, "records": [{"summary": "6-4-2"}],
                 "linescores": [{"value": float(v)} for v in line],
@@ -25,8 +26,15 @@ def event(league, state="in", detail="", period=1, clock=None, shown="", name=""
     status = {"period": period, "displayClock": shown, "type": kind}
     if clock is not None:
         status["clock"] = clock
-    return nba.parse_event({"id": number, "date": date, "season": {"type": season}, "status": status, "competitions": [
-        {"competitors": [side("home", home, lines[0]), side("away", away, lines[1])], "details": list(details)}]}, league)
+    out = {"id": number, "date": date, "season": {"type": season}, "status": status, "competitions": [
+        {"competitors": [side("home", home, lines[0]), side("away", away, lines[1])], "details": list(details)}]}
+    if of is not None:
+        out["league"] = {"slug": of[0], "abbreviation": of[1], "name": "its whole name"}
+    return out
+
+
+def event(league, **what):
+    return nba.parse_event(feed(**what), league)
 
 
 def goal(team, minute, who, **kind):
@@ -111,8 +119,8 @@ def test_a_teams_games_are_asked_for_as_its_league_has_them(monkeypatch):
     nba.fetch_games("TB", NFL)
     assert asked == [NBA.api + "teams/gs/schedule", "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/tb/schedule"]
     asked.clear()
-    nba.fetch_games("LIV", PREMIER)                          # football: by number, and what is to come is another list
-    address = "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/364/schedule"
+    nba.fetch_games("LIV", PREMIER)                          # football: by number, what is to come is another list,
+    address = "https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/364/schedule"       # and of every competition
     assert asked == [address, address + "?fixture=true"]
     asked.clear()
     nba.fetch_games("all", NHL)                              # day by day, outwards from today: five days each way
@@ -133,6 +141,45 @@ def test_a_game_that_is_on_is_asked_for_in_its_own_league(monkeypatch):
     monkeypatch.setattr(nba, "_get", get)
     got, good = nba.fetch_one("LIV", match)
     assert asked == [PREMIER.api + "scoreboard/700"] and got.league is PREMIER and got.clock == "70'" and got.home.score == "3"
+
+
+def test_a_club_has_its_matches_of_every_competition(tmp_path, monkeypatch):
+    monkeypatch.setattr(nba, "config_dir", lambda: tmp_path)
+    day = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+    def on(days, number, of, **more):
+        return feed(date=(day + timedelta(days=days)).strftime("%Y-%m-%dT%H:%MZ"), number=number, of=of, **more)
+    league, europe, cup = ("eng.1", "Premier League"), ("uefa.champions", "UEFA Champions League"), ("eng.league_cup", "Carabao Cup")
+    played = [on(-7, "1", league, state="post", detail="FT"), on(-3, "2", europe, state="post", detail="FT", home=("BRU", "570", "0"), away=("LIV", "364", "2"))]
+    to_come = [on(0, "3", cup, state="pre", away=("EVE", "368", None), home=("LIV", "364", None)), on(4, "4", league, state="pre"),
+               on(0, "3", cup, state="pre")]                                                    # (the feed could have one twice)
+    asked = []
+
+    def get(url):
+        asked.append(url)
+        if "/scoreboard/3" in url:                          # the match's own address: under the league's path, and without
+            return on(0, "3", None, detail="12'", shown="12'", period=1)                        # a word of its competition
+        return {"events": to_come if "fixture" in url else played}
+    monkeypatch.setattr(nba, "_get_json", get)
+    games = nba.fetch_games("LIV", PREMIER)
+    assert [(g.id, g.cup) for g in games] == [("1", ""), ("2", "Champions League"), ("3", "Carabao Cup"), ("4", "")]
+    past, upcoming = nba.pick(games)
+    assert [g.id for g in past] == ["1", "2"] and [g.id for g in upcoming] == ["3", "4"]
+    # the other side of a European night is not of the league: it is known by its number, and so is its badge
+    assert nba._key(past[1].home) == "BRU.570" and past[1].home.abbr == "BRU" and nba._key(past[1].away) == "LIV"
+    page = nba.render_games("LIV", past, upcoming, PREMIER)
+    plain = nba.render_games("LIV", [past[0], replace(past[1], cup="")], upcoming, PREMIER)
+    changed = Image.frombytes("RGB", page.size, bytes(a ^ b for a, b in zip(page.tobytes(), plain.tobytes()))).getbbox()
+    assert changed is not None and 216 <= changed[1] and changed[3] <= 240 and 120 <= changed[0] and changed[2] <= 360     # on its card
+    # the tie that is on is not on the league's scoreboard: it is asked for at its own address, and stays the cup's
+    asked.clear()
+    live = nba.fetch_live("LIV", upcoming[0])
+    assert asked == [PREMIER.api + "scoreboard/3"] and live.state == "in" and live.cup == "Carabao Cup" and live.clock == "12'"
+    monkeypatch.setattr(nba, "_get", lambda url: (get(url), 1.0))
+    assert nba.fetch_one("LIV", upcoming[0])[0].cup == "Carabao Cup"
+    assert nba._board("LIV", live).tobytes() != nba._board("LIV", replace(live, cup="")).tobytes()
+    # the leagues that are asked for by a team's short name know nothing of this
+    assert event(NBA, of=("some.cup", "Cup")).cup == "" and NBA.key_of("570", "BRU") == "BRU"
 
 
 def test_hockey_and_the_nfl_keep_a_clock_that_runs_without_tenths():
@@ -164,6 +211,12 @@ def test_each_sports_scoreboard(tmp_path, monkeypatch):
     white = replace(match, home=replace(match.home, color="ffffff"))                           # a club whose colour is white:
     assert max(nba._board("LIV", white).getpixel((240, 4))) < 130                               # the page stays dark under white writing
     assert nba._tint("fdb927") == (0xFD, 0xB9, 0x27) and nba._tint(None) == nba.BG_TOP          # the NBA's are as they were
+    def under(game):                                                                            # where the goals stand
+        return nba._board("LIV", game).crop((20, 500, 460, 600)).tobytes()
+    bare = replace(match, notes=())                                                             # 2 – 1, and no goal filed (a
+    level = replace(bare, home=replace(bare.home, score="0"), away=replace(bare.away, score="0"))      # friendly's are not):
+    assert under(bare) != under(level) and under(bare) != under(match)                         # "No goals" is for 0 – 0
+    assert under(bare) == under(replace(bare, home=replace(bare.home, score="3")))
     for league in LEAGUES[::3]:
         assert nba.render_games("all", [], [], league).size == (480, 640)
     listed = nba.render_games("LIV", [replace(match, state="post", detail="FT")], [], PREMIER)

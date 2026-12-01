@@ -127,6 +127,7 @@ class Game:
     status: str = ""        # the feed's name for where the game is: "STATUS_HALFTIME"
     notes: tuple = ()       # football: the goals, as (home | away, the minute as the feed writes it, who, pen | og | "")
     playoff: bool = False   # (hockey: a fifth period is overtime again, and not the shootout)
+    cup: str = ""           # football: the competition, when it is another than the league picked ("Champions League")
 
 
 def sides(game: Game) -> tuple[Side, Side]:
@@ -221,6 +222,15 @@ def _counted(score: str | None, goals: int) -> str | None:
     return str(max(int(score), goals))
 
 
+def _cup(event: dict, league: League) -> str:
+    """Football: the competition a club's match is of, when it is not the league the club was picked under.
+    Only a team's list of games says so; a match's own address does not (fetch_one keeps what was known)."""
+    of = event.get("league")
+    if not league.sport.by_number or not isinstance(of, dict) or of.get("slug") in (None, league.key):
+        return ""
+    return str(of.get("abbreviation") or of.get("name") or "").removeprefix("UEFA ")
+
+
 def parse_event(event: dict, league: League = NBA) -> Game | None:
     """Normalise an event from either the scoreboard or a team schedule (their shapes differ slightly)."""
     try:
@@ -253,7 +263,7 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
                     sides["away"], sides["home"], str(status.get("displayClock") or ""),
                     float(left) if isinstance(left, (int, float)) else None, str(event.get("id") or ""),
                     league, str(kind.get("name") or ""), notes,
-                    (event.get("season") or {}).get("type") == 3)
+                    (event.get("season") or {}).get("type") == 3, _cup(event, league))
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return None
 
@@ -312,10 +322,11 @@ def fetch_games(team: str, league: League = NBA) -> list[Game]:
     if team != "all":
         known = league.team(team)
         if league.sport.by_number and known is not None:    # football: by the team's number, and what is to
-            address = league.api + f"teams/{urllib.parse.quote(known.id)}/schedule"       # come is a list of its own
+            address = league.wide + f"teams/{urllib.parse.quote(known.id)}/schedule"      # come is a list of its own.
             events = _get_json(address).get("events", []) + _get_json(address + "?fixture=true").get("events", [])
-        else:
-            events = _get_json(league.api + f"teams/{urllib.parse.quote(team.lower())}/schedule").get("events", [])
+            games = {g.id or i: g for i, g in enumerate(map(parse, events)) if g}         # The club's matches of every
+            return list(games.values())                                                   # competition, each one once
+        events = _get_json(league.api + f"teams/{urllib.parse.quote(team.lower())}/schedule").get("events", [])
         return [g for g in map(parse, events) if g]
     # league wide: walk outwards from today, one day per request, until both lists are full
     games: dict[tuple, Game] = {}
@@ -343,6 +354,13 @@ def fetch_live(team: str, game: Game) -> Game | None:
     """Fresh state of one team's game from the scoreboard, which carries the clock and points per period."""
     us_date = (game.when.astimezone(timezone.utc) - timedelta(hours=5)).date()     # the feed files games by US date
     api = game.league.api
+    if game.league.sport.by_number and game.id:            # football: a club's match of another competition is not
+        try:                                               # on its league's scoreboard, but at its own address
+            g = parse_event(_get_json(api + f"scoreboard/{urllib.parse.quote(game.id)}"), game.league)
+        except urllib.error.HTTPError:
+            g = None
+        if g and team in (_key(g.away), _key(g.home)):
+            return replace(g, cup=game.cup)
     for url in (api + "scoreboard", api + f"scoreboard?dates={us_date:%Y%m%d}"):
         for event in _get_json(url).get("events", []):
             g = parse_event(event, game.league)
@@ -362,7 +380,7 @@ def fetch_one(team: str, game: Game) -> tuple[Game | None, float | None]:
             data = None
         g = parse_event(data, game.league) if isinstance(data, dict) else None
         if g and team in (_key(g.away), _key(g.home)):
-            return g, good
+            return replace(g, cup=game.cup), good
     return fetch_live(team, game), None
 
 
@@ -459,6 +477,9 @@ def _card(img: Image.Image, game: Game, y: int) -> None:
     d = _team(img, d, right, W - 76, y, game.league)
     mid = W // 2
     big, sub = render.font(render.BOLD, 40), render.font(render.REGULAR, 17)
+    if game.cup:                                           # a club's match of another competition says which
+        small = render.font(render.BOLD, 12)
+        d.text((mid, y + 13), render.fit(d, game.cup.upper(), small, 230), font=small, fill=MUTED, anchor="mm")
     if game.state == "pre":
         d.text((mid, y + 44), game.when.strftime("%H:%M"), font=big, fill=TEXT, anchor="mm")
         d.text((mid, y + 82), _day_label(game.when), font=sub, fill=MUTED, anchor="mm")
@@ -607,8 +628,9 @@ def _tint(colour: str | None) -> tuple[int, int, int]:
 def _write_goals(d: ImageDraw.ImageDraw, game: Game) -> None:
     """Football has no points per period. Under the score stand its goals, each team's on its side, with the
     minute and who scored: the last five of a team, should there be more."""
-    if not game.notes:
-        d.text((W / 2, 549), "No goals", font=render.font(render.REGULAR, 20), fill=DIM, anchor="mm")
+    if not game.notes:                                     # (a friendly's goals are not filed, and a goal's score can
+        if not _points(game.home.score) + _points(game.away.score):                # come before its scorer)
+            d.text((W / 2, 549), "No goals", font=render.font(render.REGULAR, 20), fill=DIM, anchor="mm")
         return
     font = render.font(render.REGULAR, 19)
     first, second = ("home", "away") if game.league.sport.home_first else ("away", "home")
@@ -632,6 +654,8 @@ def _drawn_board(team: str, game: Game, lit: tuple, final: bool) -> Image.Image:
     # header: the LIVE pill (the game clock is written beside it)
     d.rounded_rectangle([24, 24, 104 if not final else 116, 58], radius=17, fill=OVER if final else LIVE)
     d.text((64 if not final else 70, 41), "FINAL" if final else "LIVE", font=f(render.BOLD, 19), fill=(255, 255, 255), anchor="mm")
+    if game.cup:
+        d.text((W / 2, 41), render.fit(d, game.cup.upper(), f(render.BOLD, 13), 200), font=f(render.BOLD, 13), fill=MUTED, anchor="mm")
 
     # teams: logo, abbreviation, record, score (the trailing team dimmed, one that has just scored in its colour)
     a, h = _points(left.score), _points(right.score)
