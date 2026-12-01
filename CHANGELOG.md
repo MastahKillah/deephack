@@ -8,7 +8,7 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
-## Unreleased
+## 0.23.0 (2026-12-01)
 
 - **Sports: a second team.** Pick one beside your first, of any league: a football club and an NBA team,
   say. The list shows each one's last game and its next, either one's game takes over the screen, and
