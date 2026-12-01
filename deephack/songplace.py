@@ -306,7 +306,7 @@ def sound_of(link: str) -> Whole:
     """The sound of a video on the net, read in one go: yt-dlp says where its smallest sound stream is.
     Five or six seconds for a video of four minutes (a second to ask, the rest to read it)."""
     yt_dlp = ytdlp.module()
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "format": "worstaudio/worst"}) as ydl:
+    with yt_dlp.YoutubeDL({**ytdlp.QUIET, "noplaylist": True, "format": "worstaudio/worst"}) as ydl:
         info = ydl.extract_info(link, download=False)
     if info.get("entries"):
         info = next(iter(info["entries"]))

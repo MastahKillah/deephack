@@ -104,7 +104,7 @@ def test_graphql_errors(monkeypatch):
     def refuse(req, timeout):
         raise urllib.error.HTTPError(req.full_url, 401, "Bad credentials", {}, io.BytesIO(b""))
 
-    monkeypatch.setattr(g.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(g.net, "urlopen", refuse)
     with pytest.raises(g.AuthError):
         g.graphql("t", "{ viewer { login } }", {})
 
@@ -115,7 +115,7 @@ def test_graphql_errors(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr(g.urllib.request, "urlopen", lambda req, timeout: Reply(json.dumps({"errors": [{"message": "nope"}]}).encode()))
+    monkeypatch.setattr(g.net, "urlopen", lambda req, timeout: Reply(json.dumps({"errors": [{"message": "nope"}]}).encode()))
     with pytest.raises(ValueError, match="nope"):
         g.graphql("t", "{ viewer { login } }", {})
 
@@ -220,7 +220,7 @@ def test_the_answers_date_is_kept_for_the_clock(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr(g.urllib.request, "urlopen", lambda req, timeout: Reply(json.dumps({"data": {"viewer": {"login": "me"}}}).encode()))
+    monkeypatch.setattr(g.net, "urlopen", lambda req, timeout: Reply(json.dumps({"data": {"viewer": {"login": "me"}}}).encode()))
     assert g.graphql("t", "{ viewer { login } }", {}) == {"data": {"viewer": {"login": "me"}}, "date": "Thu, 19 Nov 2026 12:00:42 GMT"}
 
 

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageDraw
 
-from .. import render
+from .. import net, render
 from ..render import H, W
 from .base import Mode, Setting
 
@@ -139,7 +139,7 @@ def parse_spark(symbols: list[str], data: dict) -> list[Quote | str]:
 
 def _get(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (deephack)"})
-    with urllib.request.urlopen(req, timeout=12) as r:
+    with net.urlopen(req, timeout=12) as r:
         return json.load(r)
 
 

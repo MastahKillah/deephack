@@ -85,7 +85,7 @@ def search(away: str, home: str, played: date) -> list[Candidate]:
     yt_dlp = ytdlp.module()
     day = f"{MONTHS[played.month - 1]} {played.day}, {played.year}"
     found: dict[str, Candidate] = {}
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}) as ydl:
+    with yt_dlp.YoutubeDL({**ytdlp.QUIET, "extract_flat": True, "skip_download": True}) as ydl:
         for words in (f"{home} vs {away} full game highlights {day}", f"{nickname(away)} at {nickname(home)} highlights {day}"):
             for e in (ydl.extract_info(f"ytsearch{SEARCH}:{words}", download=False) or {}).get("entries") or []:
                 if e and e.get("id"):

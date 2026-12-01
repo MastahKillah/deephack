@@ -21,6 +21,10 @@ thrown away then like any copy that does not load, and `state.json` in its folde
 
 Not done: yt-dlp says YouTube will need a JavaScript runtime (deno) next to it before long. deephack
 brings none, and this fetches none.
+
+Whose certificates yt-dlp trusts: the Windows stores', as before certifi came with deephack (deephack/net.py).
+With certifi installed yt-dlp would trust its list alone, and stop working behind an antivirus or a proxy
+that reads HTTPS with a root of its own. `QUIET` says no to that; every question to yt-dlp starts from it.
 """
 from __future__ import annotations
 
@@ -37,13 +41,14 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import __version__
+from . import __version__, net
 from .config import config_dir
 
 INDEX = "https://pypi.org/pypi/yt-dlp/json"
 DAY, HOUR = 86400.0, 3600.0
 LARGEST = 40 << 20                               # bytes: ten times what it is today
 TIMEOUT = 20.0
+QUIET = {"quiet": True, "no_warnings": True, "compat_opts": ["no-certifi"]}    # what every question to yt-dlp starts from
 
 wanted = lambda: False                           # noqa: E731  "Keep it current" is on (the app sets this)
 _lock = threading.RLock()
@@ -74,7 +79,7 @@ def number(version: str) -> tuple[int, ...]:
 
 def fetch(url: str) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": f"deephack/{__version__}"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+    with net.urlopen(request, timeout=TIMEOUT) as answer:
         data = answer.read(LARGEST + 1)
     if len(data) > LARGEST:
         raise OSError("more than was expected")

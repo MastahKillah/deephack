@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from .. import light, render
+from .. import light, net, render
 from ..config import config_dir
 from ..render import H, W
 from .base import Mode, Part, Setting
@@ -77,7 +77,7 @@ def app_name(app: int) -> str | None:
 
 def _download(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "deephack"})
-    with urllib.request.urlopen(req, timeout=12) as r:
+    with net.urlopen(req, timeout=12) as r:
         return r.read(MAX_BYTES)
 
 

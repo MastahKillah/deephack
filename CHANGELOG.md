@@ -10,10 +10,10 @@ Settings; a newer one is offered there when the cooler has an older one.
 
 ## Unreleased
 
-- **Weather and Scene: reliable HTTPS certificate validation.** Open-Meteo requests now use a shared,
-  verified TLS context backed by certifi rather than the Windows certificate store. The CA bundle is
-  included in standalone builds, so the fix also works outside a Python development environment.
-
+- **Weather and Scene: no more "certificate has expired" on some PCs.** An old Let's Encrypt certificate
+  left in Windows' store stopped the forecast there. All of the app's requests now trust Mozilla's list
+  of certificates next to Windows' own, so an antivirus or a proxy that reads HTTPS keeps working.
+  Found and fixed by MastahKillah.
 - **Sports: the NBA mode knows more leagues.** The NFL, the NHL, the WNBA and ten of football's, from the
   Premier League to the Champions League. Pick a league, then a team or all of them; a club's page has
   its cup ties and European nights too. The live scoreboard follows each; football shows its goals with

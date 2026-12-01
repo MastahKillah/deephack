@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from .. import render
+from .. import net, render
 from ..render import H, W
 from .base import Mode, Setting
 
@@ -89,7 +89,7 @@ def fetch(link: str) -> bytes:
     if not link.lower().startswith(("http://", "https://")):
         return Path(link.strip('"')).expanduser().read_bytes()     # an exported file
     req = urllib.request.Request(link, headers={"User-Agent": "Mozilla/5.0 (deephack)"})
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with net.urlopen(req, timeout=20) as r:
         return r.read(MAX_BYTES)
 
 

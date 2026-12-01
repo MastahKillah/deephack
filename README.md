@@ -241,6 +241,10 @@ To let Auto pick the mode, set `claims` to a few words saying when it has someth
 A mode that is of little use without the direct drawing firmware sets `needs_direct = True`: on a cooler
 with DeepCool's own firmware its page then says so and leads to the firmware in Settings.
 
+A mode that asks the net opens its requests with `net.urlopen` (`deephack/net.py`), not with
+`urllib.request.urlopen`: that checks the server's certificate against what Windows trusts and Mozilla's
+list of roots together, which Python's own does not, and a test fails a mode that goes past it.
+
 ## Releasing
 
 Releases are built by GitHub (`.github/workflows/release.yml`): the tests run, then the standalone app is

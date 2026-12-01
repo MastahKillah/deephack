@@ -42,7 +42,7 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from .. import highlights, light, render
+from .. import highlights, light, net, render
 from ..config import config_dir
 from ..render import H, W
 from . import video
@@ -164,7 +164,7 @@ def _get(url: str) -> tuple[dict, float | None]:
     """An answer of the feed, and for how many seconds the feed calls it good. Asked for packed: the day's
     scoreboard is 118 KB as it is and 11 KB so."""
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (deephack)", "Accept-Encoding": "gzip"})
-    with urllib.request.urlopen(req, timeout=12) as r:
+    with net.urlopen(req, timeout=12) as r:
         raw = r.read()
         if r.headers.get("Content-Encoding") == "gzip":
             raw = gzip.decompress(raw)
@@ -435,7 +435,7 @@ def logo(side: Side, size: int, league: League = NBA) -> Image.Image | None:
             return None
         try:
             req = urllib.request.Request(side.logo, headers={"User-Agent": "Mozilla/5.0 (deephack)"})
-            with urllib.request.urlopen(req, timeout=12) as r:
+            with net.urlopen(req, timeout=12) as r:
                 data = r.read(2_000_000)
             Image.open(io.BytesIO(data)).verify()
             cache.mkdir(parents=True, exist_ok=True)

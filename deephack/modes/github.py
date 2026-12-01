@@ -32,7 +32,7 @@ from email.utils import parsedate_to_datetime
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .. import light, render
+from .. import light, net, render
 from ..config import config_dir
 from ..render import H, W
 from .base import Mode, Setting
@@ -111,7 +111,7 @@ def graphql(token: str, query: str, variables: dict) -> dict:
     req = urllib.request.Request(API, json.dumps({"query": query, "variables": variables}).encode(),
                                  {"Authorization": f"bearer {token}", "User-Agent": "deephack", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with net.urlopen(req, timeout=15) as r:
             out = json.load(r)
             when = getattr(r, "headers", None) and r.headers.get("Date")
     except urllib.error.HTTPError as e:
@@ -288,7 +288,7 @@ def avatar(url: str) -> Image.Image | None:
     try:
         if not path.exists():
             req = urllib.request.Request(url, headers={"User-Agent": "deephack"})
-            with urllib.request.urlopen(req, timeout=12) as r:
+            with net.urlopen(req, timeout=12) as r:
                 data = r.read(2_000_000)
             cache.mkdir(parents=True, exist_ok=True)
             Image.open(io.BytesIO(data)).convert("RGB").save(path)

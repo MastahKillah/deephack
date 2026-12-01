@@ -50,7 +50,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, net
 from .config import config_dir
 
 REPO = "a7ex-turcan/deephack"
@@ -131,7 +131,7 @@ def _feed() -> tuple[str, str]:
 
 def fetch(url: str, largest: int = SMALL) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "application/vnd.github+json, */*"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+    with net.urlopen(request, timeout=TIMEOUT) as answer:
         data = answer.read(largest + 1)
     if len(data) > largest:
         raise ValueError("more came than a release has")
@@ -142,7 +142,7 @@ def download(url: str, path: Path, size: int, progress=None) -> str:
     """Fetch a large file to `path`, a piece at a time. Its SHA-256."""
     request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "application/octet-stream, */*"})
     digest, got = hashlib.sha256(), 0
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as answer, path.open("wb") as out:
+    with net.urlopen(request, timeout=TIMEOUT) as answer, path.open("wb") as out:
         while True:
             piece = answer.read(1 << 18)
             if not piece:

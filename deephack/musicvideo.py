@@ -105,7 +105,7 @@ def search(artist: str, title: str) -> list[Candidate]:
     """What YouTube's search gives for a track. Asks the net; a second or two."""
     yt_dlp = ytdlp.module()
     query = f"ytsearch{SEARCH}:{artist} {title} official video"
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}) as ydl:
+    with yt_dlp.YoutubeDL({**ytdlp.QUIET, "extract_flat": True, "skip_download": True}) as ydl:
         found = ydl.extract_info(query, download=False) or {}
     return [Candidate(str(e["id"]), e.get("title") or "", e.get("channel") or e.get("uploader") or "", float(e.get("duration") or 0),
                       int(e.get("view_count") or 0), bool(e.get("channel_is_verified")))
@@ -115,7 +115,7 @@ def search(artist: str, title: str) -> list[Candidate]:
 def look(candidate: Candidate) -> Candidate:
     """A video looked at by itself: the search leaves out the channel of some. A second or two."""
     yt_dlp = ytdlp.module()
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}) as ydl:
+    with yt_dlp.YoutubeDL({**ytdlp.QUIET, "skip_download": True, "noplaylist": True}) as ydl:
         e = ydl.extract_info(candidate.link, download=False, process=False) or {}
     return Candidate(candidate.id, e.get("title") or candidate.title, e.get("channel") or e.get("uploader") or "",
                      float(e.get("duration") or candidate.seconds), int(e.get("view_count") or 0), bool(e.get("channel_is_verified")))

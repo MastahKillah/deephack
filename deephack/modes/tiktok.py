@@ -29,6 +29,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
+from .. import net
 from .base import Setting
 from .video import MUTE_KEY, NETWORK, PAUSE_KEY, SOUND, Player, Video, clock_text
 
@@ -78,7 +79,8 @@ class Explore:
     """TikTok's Explore list, asked as a browser without an account asks it."""
 
     def __init__(self):
-        self._opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self._opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=net.context()),
+                                                   urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self._device = str(random.randint(7_250_000_000_000_000_000, 7_351_147_085_025_500_000))
         self._visited = False
 

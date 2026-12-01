@@ -4,16 +4,14 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-import ssl
 import time
 import urllib.parse
 import urllib.request
 from datetime import date
 
-import certifi
 from PIL import Image, ImageDraw
 
-from .. import render
+from .. import net, render
 from ..render import H, W
 from .base import Mode, Setting
 
@@ -21,18 +19,6 @@ GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 REFRESH_SECONDS = 15 * 60
 RETRY_SECONDS = 60
-
-
-def _create_ssl_context() -> ssl.SSLContext:
-    """Create a verified TLS context using certifi's CA bundle, not OS trust stores."""
-    return ssl.create_default_context(
-        purpose=ssl.Purpose.SERVER_AUTH,
-        cafile=certifi.where(),
-    )
-
-
-# Reuse one immutable context for both Weather and Scene requests.
-SSL_CONTEXT = _create_ssl_context()
 
 # WMO weather interpretation codes -> (icon kind, description)
 WMO = {
@@ -64,7 +50,7 @@ DROP, BOLT, FOG = (120, 190, 255), (255, 214, 70), (226, 230, 238)
 
 def _get_json(url: str, params: dict) -> dict:
     req = urllib.request.Request(url + "?" + urllib.parse.urlencode(params), headers={"User-Agent": "deephack"})
-    with urllib.request.urlopen(req, timeout=10, context=SSL_CONTEXT) as r:
+    with net.urlopen(req, timeout=10) as r:
         return json.load(r)
 
 

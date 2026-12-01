@@ -150,7 +150,7 @@ class LinkError(RuntimeError):
 def _ask(source: str, wanted: str) -> dict:
     """What yt-dlp finds out about a link."""
     yt_dlp = ytdlp.module()                                  # a second to load: only when a link is played
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "format": wanted}) as ydl:
+    with yt_dlp.YoutubeDL({**ytdlp.QUIET, "noplaylist": True, "format": wanted}) as ydl:
         return ydl.extract_info(source, download=False)
 
 
