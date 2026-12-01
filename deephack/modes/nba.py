@@ -3,7 +3,8 @@
 It began as the NBA mode, and is still saved as "nba". The leagues it knows, and what differs from one
 sport to another, are in leagues.py (issue #68): the NFL and the NHL have the NBA's pages with their own
 periods; football (soccer) has the home team first, the minute as the feed writes it for a clock, and its
-goals with their scorers where the others have points per period.
+goals with their scorers where the others have points per period. An NFL game that is on has its down and
+distance under the score, and a ball beside the team that has it (issue #73).
 
 With a team picked, its games in progress take over the screen as a big scoreboard. On DeepCool's own
 firmware it is redrawn every few minutes (never play by play: every redraw is a write to the cooler's flash).
@@ -90,6 +91,7 @@ BREAKS = ("STATUS_HALFTIME", "STATUS_END_PERIOD", "STATUS_DELAYED", "STATUS_RAIN
 BG_TOP, BG_BOTTOM = (22, 28, 48), (10, 12, 22)
 CARD = (255, 255, 255, 18)
 TEXT, MUTED, DIM = (244, 246, 252), (150, 158, 180), (112, 120, 142)
+RED_ZONE = (255, 138, 128)       # the NFL's down and distance, inside the 20
 ORANGE, LIVE, OVER = (238, 122, 48), (240, 84, 84), (84, 92, 118)
 
 
@@ -128,6 +130,9 @@ class Game:
     notes: tuple = ()       # football: the goals, as (home | away, the minute as the feed writes it, who, pen | og | "")
     playoff: bool = False   # (hockey: a fifth period is overtime again, and not the shootout)
     cup: str = ""           # football: the competition, when it is another than the league picked ("Champions League")
+    down: str = ""          # the NFL, between two plays: "1st & 10 at CAR 28", as the feed writes it
+    ball: str = ""          # ... and who has the ball: home | away
+    red: bool = False       # ... inside the other team's 20 yards
 
 
 def sides(game: Game) -> tuple[Side, Side]:
@@ -231,6 +236,33 @@ def _cup(event: dict, league: League) -> str:
     return str(of.get("abbreviation") or of.get("name") or "").removeprefix("UEFA ")
 
 
+def _down(comp: dict, state: str, status: str, period: int) -> tuple[str, str, bool]:
+    """The NFL between two plays: the down and distance in the feed's words, which side has the ball, and
+    whether it is in the red zone. From the game's `situation`, which changes once a play (every 40 seconds
+    or so) and says where the next one begins. Read on a recorded game (Carolina at Tampa Bay, 1 Dec 2026):
+
+    - after a score there is no down until the kick-off. The feed gives none at first, then for the three
+      minutes of the break one that never was ("1st & 10 at TB 20", the team that scored on the ball, in
+      the red zone). The last play's drive says it ended in a score: no down then, but for the kick-off
+    - a kick-off names nobody on the ball; its play is filed under the team that caught it
+    - the break after the first and third quarter keeps the down, as the game does; the half and the end
+      of regulation do not (a kick-off follows)
+    """
+    s = comp.get("situation")
+    if state != "in" or not isinstance(s, dict) or status in ("STATUS_HALFTIME", "STATUS_END_OF_REGULATION") \
+            or (status == "STATUS_END_PERIOD" and period % 2 == 0):
+        return "", "", False
+    last = s.get("lastPlay") if isinstance(s.get("lastPlay"), dict) else {}
+    kickoff = (last.get("type") or {}).get("text") == "Kickoff"
+    result = str((last.get("drive") or {}).get("result") or "").upper()
+    words = str(s.get("downDistanceText") or "")
+    if not words or (not kickoff and ("TD" in result or result.startswith("FG") or result in ("SF", "SAFETY"))):
+        return "", "", False
+    where = {str(c["team"].get("id")): c["homeAway"] for c in comp["competitors"]}
+    has = s.get("possession") or ((last.get("team") or {}).get("id") if kickoff else None)
+    return words, where.get(str(has), ""), bool(s.get("isRedZone"))
+
+
 def parse_event(event: dict, league: League = NBA) -> Game | None:
     """Normalise an event from either the scoreboard or a team schedule (their shapes differ slightly)."""
     try:
@@ -259,11 +291,12 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
                                         record, lines, team.get("color"), number, key if key != team["abbreviation"] else "")
         when = datetime.fromisoformat(event["date"].replace("Z", "+00:00")).astimezone()
         left = status.get("clock") if league.sport.counts_down else None
+        down = _down(comp, state, str(kind.get("name") or ""), period) if league.sport.downs else ("", "", False)
         return Game(when, state, kind.get("shortDetail") or "", period,
                     sides["away"], sides["home"], str(status.get("displayClock") or ""),
                     float(left) if isinstance(left, (int, float)) else None, str(event.get("id") or ""),
                     league, str(kind.get("name") or ""), notes,
-                    (event.get("season") or {}).get("type") == 3, _cup(event, league))
+                    (event.get("season") or {}).get("type") == 3, _cup(event, league), *down)
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return None
 
@@ -625,6 +658,19 @@ def _tint(colour: str | None) -> tuple[int, int, int]:
     return tuple(round(c * k) for c in tint)
 
 
+def _write_down(d: ImageDraw.ImageDraw, game: Game, places) -> None:
+    """The NFL: where the next play begins, between the score and the points per quarter, and a ball beside
+    the name of the team that has it."""
+    d.text((W / 2, 459), game.down, font=render.font(render.SEMIBOLD, 21), fill=RED_ZONE if game.red else TEXT, anchor="mm")
+    for side, cx, _ in places:
+        if game.ball and side is getattr(game, game.ball):
+            x = cx + d.textlength(side.abbr, font=render.font(render.BOLD, 28)) / 2 + 20
+            d.ellipse([x - 12, 257, x + 12, 273], fill=(176, 100, 50))
+            d.line([x - 6, 265, x + 6, 265], fill=(244, 240, 232), width=2)
+            for dx in (-4, 0, 4):
+                d.line([x + dx, 262, x + dx, 268], fill=(244, 240, 232), width=1)
+
+
 def _write_goals(d: ImageDraw.ImageDraw, game: Game) -> None:
     """Football has no points per period. Under the score stand its goals, each team's on its side, with the
     minute and who scored: the last five of a team, should there be more."""
@@ -686,6 +732,8 @@ def _drawn_board(team: str, game: Game, lit: tuple, final: bool) -> Image.Image:
     if not sport.home_first:
         d.text((W / 2, 162), "@", font=f(render.REGULAR, 26), fill=DIM, anchor="mm")
     d.text((W / 2, 388), "–", font=f(render.LIGHT, 60), fill=DIM, anchor="mm")
+    if game.down and not final:
+        _write_down(d, game, places)
 
     # points per period, or football's goals
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -1036,7 +1084,8 @@ class Nba(Mode):
         final = game.state == "post"
         left = None if final else self._left(now)
         label = (game.detail or "Final") if final else live_label(game, left)
-        self.status = f"{self._down}{'FINAL' if final else 'LIVE'} {score_line(game)}" + ("" if final else f" · {label}")
+        self.status = (f"{self._down}{'FINAL' if final else 'LIVE'} {score_line(game)}" + ("" if final else f" · {label}")
+                       + (f" · {game.down}" if game.down and not final else ""))
         lit, shine = (), 0.0
         if self._flash is not None:
             lit, shine = self._flash[0], glow(now - self._flash[1])

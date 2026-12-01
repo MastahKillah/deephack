@@ -8,6 +8,12 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
+## Unreleased
+
+- **Sports: an NFL game shows its down and distance.** Under the score stands where the next play begins
+  ("2nd & 8 at CAR 30", in red inside the 20), with a small ball beside the team that has it. It is as
+  new as the feed, which changes once a play; after a score there is none until the kick-off.
+
 ## 0.21.0 (2026-12-01)
 
 - **Weather and Scene: no more "certificate has expired" on some PCs.** An old Let's Encrypt certificate

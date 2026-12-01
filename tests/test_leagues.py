@@ -14,8 +14,9 @@ NFL, NHL, PREMIER, EUROPA = BY_KEY["nfl"], BY_KEY["nhl"], BY_KEY["eng.1"], BY_KE
 
 
 def feed(state="in", detail="", period=1, clock=None, shown="", name="", home=("LIV", "364", "2"), away=("EVE", "368", "1"),
-         lines=((), ()), details=(), completed=None, date="2026-11-29T16:30Z", number="700", season=2, of=None):
-    """A game as the feed has it. `of`: the competition, as a team's list of games names it."""
+         lines=((), ()), details=(), completed=None, date="2026-11-29T16:30Z", number="700", season=2, of=None, situation=None):
+    """A game as the feed has it. `of`: the competition, as a team's list of games names it; `situation`: where an
+    NFL game stands (play())."""
     def side(which, team, line):
         return {"homeAway": which, "score": team[2], "winner": False, "records": [{"summary": "6-4-2"}],
                 "linescores": [{"value": float(v)} for v in line],
@@ -30,6 +31,8 @@ def feed(state="in", detail="", period=1, clock=None, shown="", name="", home=("
         {"competitors": [side("home", home, lines[0]), side("away", away, lines[1])], "details": list(details)}]}
     if of is not None:
         out["league"] = {"slug": of[0], "abbreviation": of[1], "name": "its whole name"}
+    if situation is not None:
+        out["competitions"][0]["situation"] = situation
     return out
 
 
@@ -277,6 +280,89 @@ def test_drawn_a_football_match_is_followed_minute_by_minute_and_a_goal_is_lit(t
     assert not asyncio.run(m._highlights()) and m._noted() == ""                                # the NBA's only, so far
     m.act("highlights")                                                                         # and the button says so
     assert not asyncio.run(m._highlights()) and "NBA only" in m._noted() and not m._asked
+
+
+def play(words="1st & 10 at CAR 28", has="29", kind="Rush", result=None, red=False, by="29"):
+    """Where an NFL game stands between two plays, as the feed has it. `has`: the number of the team on the ball;
+    `kind`, `by`, `result`: the last play, the team it is filed under, and how its drive ended, if it has."""
+    out = {"down": 1, "distance": 10, "yardLine": 72, "isRedZone": red,
+           "lastPlay": {"type": {"text": kind}, "team": {"id": by}, "drive": {"result": result} if result else {}}}
+    if words:
+        out["downDistanceText"] = words
+    if has:
+        out["possession"] = has
+    return out
+
+
+TAMPA = dict(home=("TB", "27", "0"), away=("CAR", "29", "3"), lines=((0,), (3,)))
+
+
+def test_an_nfl_game_has_its_down_and_who_has_the_ball(tmp_path, monkeypatch):
+    """As read on a recorded game (issue #73)."""
+    def at(name="STATUS_IN_PROGRESS", period=1, state="in", league=NFL, **what):
+        game = event(league, state=state, name=name, period=period, clock=600.0, shown="10:00", situation=play(**what), **TAMPA)
+        return game.down, game.ball, game.red
+
+    nothing = ("", "", False)
+    assert at() == ("1st & 10 at CAR 28", "away", False)
+    assert at(words="2nd & Goal at TB 7", red=True) == ("2nd & Goal at TB 7", "away", True)
+    assert at(words="1st & 10 at TB 13", has="27", kind="Punt", result="PUNT") == ("1st & 10 at TB 13", "home", False)
+    assert at(kind="Official Timeout", result="MISSED FG") == ("1st & 10 at CAR 28", "away", False)     # the other team's ball now
+    assert at(has=None, kind="Kickoff", by="27") == ("1st & 10 at CAR 28", "home", False)     # nobody named: who caught it
+    assert at(has=None, kind="Rush", by="27") == ("1st & 10 at CAR 28", "", False)            # ... of a kick-off only
+    # after a score there is no down until the kick-off, whatever the feed has for one
+    assert at(words="", has=None, kind="Field Goal Good", result="FG") == nothing
+    assert at(words="1st & 10 at TB 20", kind="Official Timeout", result="TD", red=True) == nothing     # the break: one that never was
+    assert at(words="1st & Goal at TB 3", result="TD", red=True) == nothing                    # the touchdown is known, its play not yet
+    assert at(words="1st & 10 at CAR 30", has="29", kind="Official Timeout", result="INT TD") == nothing
+    assert at(words="1st & 10 at TB 32", has=None, kind="Kickoff", by="27", result="TD")[:2] == ("1st & 10 at TB 32", "home")
+    # the break after the first and the third quarter keeps it; the half and the end of regulation do not
+    assert at(name="STATUS_END_PERIOD")[0] and at(name="STATUS_END_PERIOD", period=3)[0]
+    assert at(name="STATUS_END_PERIOD", period=2) == nothing and at(name="STATUS_HALFTIME", period=2) == nothing
+    assert at(name="STATUS_END_OF_REGULATION", period=4) == nothing
+    assert at(state="post") == nothing and at(state="pre") == nothing
+    assert at(league=NHL) == nothing                                                            # the NFL's only
+    assert event(NFL, **TAMPA).down == ""                                                       # a feed that says nothing of it
+
+    # drawn: the words between the score and the points per quarter, a ball beside the team that has it
+    monkeypatch.setattr(nba, "config_dir", lambda: tmp_path)
+    def board(final=False, **what):
+        game = event(NFL, name="STATUS_IN_PROGRESS", clock=600.0, shown="10:00", situation=play(**what), **TAMPA)
+        return nba._board("CAR", game, (), final), game
+    def differ(one, two):
+        return Image.frombytes("RGB", one.size, bytes(a ^ b for a, b in zip(one.tobytes(), two.tobytes()))).getbbox()
+    bare, _ = board(words="", has=None)
+    page, game = board()
+    assert nba._board("CAR", replace(game, clock="9:59", left=599.0)) is page                 # the clock is not on it
+    changed = differ(bare, page)
+    assert changed[1] >= 250 and changed[3] <= 476                                              # nothing of the table, or the heads
+    words = differ(bare.crop((0, 440, 480, 476)), page.crop((0, 440, 480, 476)))
+    assert words is not None and 100 < words[0] < 240 < words[2] < 380                         # in the middle
+    ball = differ(bare.crop((0, 250, 480, 280)), page.crop((0, 250, 480, 280)))
+    assert ball is not None and 128 < ball[0] and ball[2] < 240                                 # by CAR, on the left (away @ home)
+    theirs, _ = board(has="27")
+    ball = differ(bare.crop((0, 250, 480, 280)), theirs.crop((0, 250, 480, 280)))
+    assert ball is not None and 352 < ball[0] and ball[2] < 480                                 # by TB
+    red, _ = board(red=True)
+    assert differ(page, red) is not None and differ(page.crop((0, 0, 480, 440)), red.crop((0, 0, 480, 440))) is None    # its colour only
+    assert differ(nba._board("CAR", game, (), True), nba._board("CAR", replace(game, down="", ball=""), (), True)) is None   # not on a final
+
+    # followed: a play is a new picture, and the line of the app says where the game stands
+    f = Match(monkeypatch, tmp_path, {"league": "nfl", "team": "CAR"})
+    kick_off = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%MZ")
+    def says(**what):
+        return event(NFL, detail="10:00 - 1st", name="STATUS_IN_PROGRESS", clock=600.0, shown="10:00", date=kick_off, situation=play(**what), **TAMPA)
+    f.says = says()
+    f.listed = [replace(f.says, state="pre", detail="", down="", ball="")]
+    first = f.frame()
+    assert f.mode.league is NFL and isinstance(first, base.Part) and f.mode.status == "LIVE CAR 3 – 0 TB · Q1 · 10:00 · 1st & 10 at CAR 28"
+    assert f.frame(1.0) is None
+    f.says = says(words="2nd & 4 at CAR 34")
+    after = f.frame(nba.LIVE_QUICK)
+    assert isinstance(after, base.Part) and after.page is not first.page and f.mode.status.endswith("· 2nd & 4 at CAR 34")
+    f.says = says(words="", has=None, kind="Field Goal Good", result="FG")
+    f.frame(nba.LIVE_QUICK + 0.1)
+    assert f.mode.status == "LIVE CAR 3 – 0 TB · Q1 · 10:00"
 
 
 def test_a_team_of_another_league_is_all_teams_of_the_one_picked(tmp_path, monkeypatch):

@@ -4,7 +4,8 @@ All of them come from ESPN's public (undocumented) feed, which has one shape for
 `site.api.espn.com/apis/site/v2/sports/{sport}/{league}/` with `scoreboard`, `scoreboard/{game}` and
 `teams/{team}/schedule`. What was found to differ (probed 30 Nov 2026, issue #68):
 
-- **the NFL's** scoreboard is a week and not a day; overtime is a fifth period
+- **the NFL's** scoreboard is a week and not a day; overtime is a fifth period. A game that is on has a
+  `situation`: the down and distance as words, who has the ball, the last play (nba.py: _down)
 - **the NHL** has three periods, overtime as a fourth and the shootout as a fifth (in the regular season)
 - **football** (soccer): the home team is named first; a match can end level; the clock counts up and is
   given as the feed writes it (`67'`, `90'+6'`); there are no points per period, but the goals with their
@@ -40,10 +41,11 @@ class Sport:
     long_breaks: bool = False      # every break between periods is a long one (an intermission), not only the half
     by_number: bool = False        # a team's games are asked for by its number, in two requests, and are those
                                    # of all its competitions
+    downs: bool = False            # between two plays the game stands at a down, with one team on the ball
 
 
 BASKETBALL = Sport("basketball", 4, 2.5, 5, tenths=True)
-GRIDIRON = Sport("football", 4, 3.5, 8)
+GRIDIRON = Sport("football", 4, 3.5, 8, downs=True)
 HOCKEY = Sport("hockey", 3, 2.75, 5, goal="GOAL", long_breaks=True)
 FOOTBALL = Sport("soccer", 2, 2.0, 8, home_first=True, counts_down=False, table=False, goal="GOAL", by_number=True)
 
