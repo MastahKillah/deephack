@@ -15,10 +15,16 @@ WHAT = {
               "This replaces the firmware of the cooler's screen with DeepCool's own version 2.70, as the DeepCool "
               "app ships it. deephack then stores every picture on the cooler's flash again before it shows it."),
 }
-RISK = ("<b>It can go wrong for good.</b> The cooler writes the new firmware itself after a restart, and nothing "
-        "can be done from the PC while it does. If the new firmware does not start, the screen stays dark and "
-        "there is no way to bring it back over USB. It has worked every time on the one cooler it was tried on, "
-        "four times in all; nobody knows how it goes on another.")
+RISK = ("<b>It can go wrong, and on one owner's cooler it has.</b> The cooler writes the new firmware itself after "
+        "a restart, and nothing can be done from the PC while it does. If that fails, the screen stays dark and "
+        "there is no way to bring it back over USB.")
+SEEN = ("<b>What is known, of two coolers.</b> On one it has worked every time. On the other, a MYSTIQUE 360 ARGB "
+        "with firmware 2.71, the screen went dark and the cooler stayed off USB, with this firmware and with "
+        "DeepCool's own 2.70 alike. It came back only when its owner opened it and renamed the update file on the "
+        "memory card inside. Nobody knows yet what makes the two differ, and deephack cannot tell which kind "
+        "yours is.")
+TOOK_ONE = ("Your cooler runs the direct drawing firmware, so it has taken a firmware this way at least once: the "
+            "best sign there is, and still no promise.")
 NO_WAY_BACK = ("<b>Your cooler runs firmware {version}, and this is 2.70.</b> There is no file of {version} anywhere, "
                "and no way to read it out of the cooler: once this is done you can never go back to {version}.")
 MEANWHILE = ("It takes about 20 seconds, and the screen is dark for most of them. Until deephack says it is "
@@ -26,10 +32,11 @@ MEANWHILE = ("It takes about 20 seconds, and the screen is dark for most of them
 
 
 class FlashDialog(QDialog):
-    """Asks before `which` ("direct" or "stock") is flashed. Accepted: `stock_path` is the file to use (None: the
-    one deephack found by itself)."""
+    """Asks before `which` ("direct" or "stock") is flashed to a cooler that reports `bcd` and runs version `patch`
+    of the direct drawing patch (0: none). Accepted: `stock_path` is the file to use (None: the one deephack found
+    by itself)."""
 
-    def __init__(self, which: str, bcd: int, parent=None):
+    def __init__(self, which: str, bcd: int, parent=None, patch: int = 0):
         super().__init__(parent)
         title, what = WHAT[which]
         self.stock_path: str | None = None
@@ -50,6 +57,9 @@ class FlashDialog(QDialog):
         text(title, "h1")
         text(what)
         text(RISK, "risk")
+        text(SEEN, "risk")
+        if patch:
+            text(TOOK_ONE)
         if firmware.version(bcd) != "2.70":
             text(NO_WAY_BACK.format(version=firmware.version(bcd)), "risk")
         text(MEANWHILE)
@@ -63,7 +73,7 @@ class FlashDialog(QDialog):
         row.addWidget(choose, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(row)
 
-        self._understood = QCheckBox("I have read this, and I accept that the cooler's screen may not survive it")
+        self._understood = QCheckBox("I have read this, and I accept that the cooler's screen may stay dark for good")
         self._understood.toggled.connect(self._refresh)
         lay.addSpacing(4)
         lay.addWidget(self._understood)

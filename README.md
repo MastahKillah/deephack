@@ -465,10 +465,16 @@ sender walks the cooler's heap with `21` and looks for the 2 MiB the firmware wi
 remembers the update and sends it by itself when it next starts on a cooler that has just been
 switched on, before it draws anything.
 
-**A flash that goes wrong cannot be undone from USB.** That it worked on one cooler (four times: both
-images twice, the last two from the app, 19 seconds each) says nothing certain about another unit: read "Which firmware" and "Direct drawing" in
-[docs/firmware-analysis.md](docs/firmware-analysis.md) first. A cooler that reports 2.71 would be
-downgraded by it, and there is no 2.71 image to go back to. What can be tested without a cooler is: the
+**A flash that goes wrong cannot be undone from USB, and on one owner's cooler it has gone wrong.** On
+one cooler it has worked every time (both images, from the tool and from the app, 19 seconds each). On
+another, a MYSTIQUE 360 ARGB on 2.71, the screen went dark and the cooler stayed off USB, with the
+patched image and with DeepCool's own alike; it started again, still on 2.71, once its owner had opened
+it and renamed `FW_update.bin` on the memory card inside
+([#79](https://github.com/a7ex-turcan/deephack/issues/79)). What makes the two differ is not known, and
+nothing a cooler says over USB tells them apart; the app says so before it sends anything. Read "Which
+firmware" and "Direct drawing" in [docs/firmware-analysis.md](docs/firmware-analysis.md) first. A cooler
+that reports 2.71 would be downgraded by it, and there is no 2.71 image to go back to. What can be tested
+without a cooler is: the
 sender against the stock firmware in the emulator (the image arrives byte for byte and the firmware
 restarts; an image that arrives damaged or short is not stored, and "dcldfinish" calls such an upload
 off), and the app's part against a model of the cooler. What cannot be is the bootloader, which does

@@ -87,6 +87,7 @@ def main() -> int:
     outcome, after = firmware.wait_for_restart(report=report)
     if outcome == "gone":
         print("The cooler has not come back in five minutes. Leave it powered a while longer, then power-cycle the PC.")
+        print(firmware.STAYS_DARK)
         return 1
     if outcome == "stayed":
         print("The cooler never left the bus: it did not restart.")

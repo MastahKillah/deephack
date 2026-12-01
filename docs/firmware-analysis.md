@@ -55,6 +55,22 @@ What that means:
   cooler runs until it is put there. That owner's app, 1.2.16, carries `MYSTIQUE_2.70.bin` with the size
   and the SHA-256 the patch is made for, as the installer had said. Nothing was flashed on that cooler:
   that 2.70 runs on a unit that came with 2.71 is still known of one.
+- **On a third cooler the install did not work** (1 Dec 2026, another owner's MYSTIQUE 360 ARGB, issue
+  #79; as its owner tells it, none of it was seen here). It reports 2.71 (`0x0247`); the screen's board is
+  marked `GP-LCD-L087-28-PCBA V2.1`, the chip `SWM34SVET6-50`.
+  - The patched image, sent by the app (deephack 0.19.1): the screen went dark and the cooler stayed off
+    the bus. With `FW_update.bin` on the SD card renamed it started again, on 2.71.
+  - DeepCool's own 2.70, sent with `tools/fw/flash.py`: sent whole, the cooler left the bus and was not
+    back in five minutes. The card held `FW_update.bin` with the image's SHA-256, and neither
+    `FW_APP.bin` nor `FW_Backups.bin`. Renamed, and 2.71 started again.
+
+  What follows: 2.71 was still there, so nothing had been erased. The bootloader read here (see "Versions
+  4 to 6") erases the firmware's whole area before it writes, and makes those two files only after a good
+  install: on that cooler it stopped before the erase (it has two places where it can, see "Where it can
+  stop for good" there), or it is another bootloader. Which is not known, and neither is what makes the
+  two coolers differ: both came with 2.71, and nothing they say over USB tells them apart. So the install
+  has worked on one cooler and failed on one, and the app says that before it sends anything (and, for a
+  cooler that stays away, what that owner did).
 
 ## Platform
 
@@ -475,6 +491,16 @@ is existed.", "File size", "Uninstall APP", "Install APP", "Reboot". Read off it
 - After a good install the file is copied to `FW_APP.bin` and `FW_Backups.bin` and **only then
   deleted**: a start that is cut short finds it again and installs it again. If the file cannot be
   opened, `FW_Backups.bin` is installed instead.
+- **Where it can stop for good** (read again on 1 Dec 2026, for issue #79: a cooler that went dark with the
+  file on its card and started again without it, see "Which firmware"):
+  - the install routine fails in one way only, when the file that was found cannot be opened ("Failed to
+    open boot.bin file!"). Then it looks for `FW_Backups.bin`, and **without one it loops for ever**
+    (`0x2AC`): dark, off the bus, nothing erased. A file of no bytes counts as installed;
+  - the erase and the write are routines in the chip's ROM (`0x11000470`, `0x110004C0`, and `0x11000400`
+    after each), called with interrupts off. A chip whose ROM is another one need not come back from them.
+- **Its debug port** is UART0 (`0x40042000`) at 115 200 baud, on PM1 (out) and PM0 (in), set up first
+  thing (`0x3AC`). The frame's format was not read. A line is printed for every step and for every 4 KiB
+  erased ("Uninstall APP") and written ("Install APP"), so a log says where a start stopped.
 - So the chip's flash is 512 KiB, the firmware's area is all of it above the bootloader, and DeepCool's
   image leaves 15 848 bytes of it free.
 

@@ -906,7 +906,8 @@ class Engine(QThread):
             return                             # the cooler goes on by itself; the next start finds what it runs
         if outcome == "gone":
             return self._flash_stage(which, "failed", sent=True, message="The cooler has not come back. Leave the PC on for "
-                                     "a few more minutes; then shut it down, switch it on again and start deephack.")
+                                     "a few more minutes; then shut it down, switch it on again and start deephack. "
+                                     + firmware.STAYS_DARK)
         self._flash_since = time.monotonic()
         self._next_open = self._flash_since + FLASH_SETTLE
         self._flash_stage(which, "checking", restarted=outcome == "back")

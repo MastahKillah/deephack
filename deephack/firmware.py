@@ -23,6 +23,11 @@ What is known (docs/firmware-analysis.md has the details):
   cooler answered with its new firmware.
 - That cooler came with v2.71. There is no image of v2.71 anywhere: for a cooler that reports 2.71,
   either image is a downgrade that cannot be undone.
+- On another owner's cooler it did not work (issue #79, 1 Dec 2026: a MYSTIQUE 360 ARGB on v2.71, its
+  screen's board marked V2.1). With "direct" from the app and with "stock" from tools/fw/flash.py alike
+  the screen went dark and the cooler stayed off the bus, with the image on its SD card as
+  FW_update.bin, whole. It started again, on v2.71, once its owner had opened it and renamed that file.
+  What makes the two coolers differ is not known, and nothing the cooler says over USB tells them apart.
 - The running firmware checks the size and a 16 bit sum before it stores the file. A file that arrives
   short or damaged is not stored and nothing restarts (seen in the emulator, tests/test_flash.py).
 - An upload that stopped half way leaves the firmware waiting for the rest, and it would take the next
@@ -54,6 +59,8 @@ LIMIT = 2 * 1024 * 1024                      # the firmware's staging buffer; it
 RAM = range(0x2000_0000, 0x2001_0001)        # where a stack pointer can be
 KNOWN = {0x0246: "2.70", 0x0247: "2.71"}     # bcdDevice of the firmwares this is for (2.71: see above)
 FINISH = b"dcldfinish".ljust(55, b"\0")
+STAYS_DARK = ("If it stays dark after that: another owner got theirs back by opening the cooler and renaming "
+              "FW_update.bin on the memory card inside (github.com/a7ex-turcan/deephack/issues/79).")
 STAGING = 0x200000                           # the piece of its heap the firmware puts an upload into
 HEAP, HEAP_SIZE = 0x8000_0000, 8 * 1024 * 1024       # LVGL's heap. Before each block a word: its size << 1, bit 0 "in use"
 UPLOAD_WAIT = 0x2000_0C2C                    # counts up while the firmware waits for an upload's header; 0 at any other time

@@ -602,7 +602,7 @@ class MainWindow(QMainWindow):
         running = self._state.get("firmware")
         if not running:
             return
-        dialog = FlashDialog(which, running["bcd"], self)
+        dialog = FlashDialog(which, running["bcd"], self, running["patch"])
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.engine.flash_firmware(which, dialog.stock_path)
 

@@ -139,7 +139,7 @@ def test_the_firmware_card_works_from_the_settings_page(window, monkeypatch):
     class Dialog:
         stock_path = None
 
-        def __init__(self, which, bcd, parent):
+        def __init__(self, which, bcd, parent, patch):
             self.which = which
 
         def exec(self):
@@ -153,6 +153,26 @@ def test_the_firmware_card_works_from_the_settings_page(window, monkeypatch):
     window._on_state(state(0, stage="sending", progress=0.5))
     assert window._fw_bar.isVisible() and not window._fw_install.isVisible()
     assert "50 %" in window._fw_title.text()
+
+
+def test_the_question_before_a_flash_says_what_happened_on_another_cooler(window, monkeypatch):
+    """Issue #79: on one owner's cooler the install left the screen dark until the cooler was opened. Everyone is
+    told before the tick; a cooler that runs the patch has taken a firmware before, and one on 2.71 cannot go back."""
+    monkeypatch.setattr(firmware, "have_stock", lambda: True)
+
+    def said(bcd, patch):
+        dialog = main_window.FlashDialog("direct", bcd, window, patch)
+        return dialog, " ".join(label.text() for label in dialog.findChildren(QLabel))
+
+    dialog, text = said(0x0247, 0)
+    assert "stayed off USB" in text and "renamed the update file" in text and "cannot tell which kind" in text
+    assert "you can never go back to 2.71" in text and "at least once" not in text
+    assert not dialog._go.isEnabled()                        # nothing is sent without the tick
+    dialog._understood.setChecked(True)
+    assert dialog._go.isEnabled()
+    _, text = said(0x0246, firmware.PATCH_VERSION)
+    assert "stayed off USB" in text and "at least once" in text and "never go back" not in text
+    assert "issues/79" in firmware.STAYS_DARK and "FW_update.bin" in firmware.STAYS_DARK
 
 
 def test_an_update_that_waits_for_the_coolers_next_start_is_said_and_can_be_called_off(window):
