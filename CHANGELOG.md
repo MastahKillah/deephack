@@ -8,7 +8,7 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
-## Unreleased
+## 0.21.0 (2026-12-01)
 
 - **Weather and Scene: no more "certificate has expired" on some PCs.** An old Let's Encrypt certificate
   left in Windows' store stopped the forecast there. All of the app's requests now trust Mozilla's list
