@@ -8,7 +8,7 @@
 import os
 import shutil
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
 
 datas, binaries, hidden = [], [], []
 for package in ("libusb_package",          # carries libusb's DLL as a data file
@@ -18,6 +18,7 @@ for package in ("libusb_package",          # carries libusb's DLL as a data file
 hidden += collect_submodules("winrt")      # namespace packages of compiled modules, imported inside functions
 hidden += ["yt_dlp"]                       # deephack/ytdlp.py imports it; said here too, so that it cannot go missing
 datas += copy_metadata("yt-dlp")           # its version, for the Settings page (deephack/ytdlp.py), without loading it
+datas += collect_data_files("certifi")      # certifi.where() must find cacert.pem in the frozen app
 
 a = Analysis(
     ["run.py"],

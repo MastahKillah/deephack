@@ -10,6 +10,10 @@ Settings; a newer one is offered there when the cooler has an older one.
 
 ## Unreleased
 
+- **Weather and Scene: reliable HTTPS certificate validation.** Open-Meteo requests now use a shared,
+  verified TLS context backed by certifi rather than the Windows certificate store. The CA bundle is
+  included in standalone builds, so the fix also works outside a Python development environment.
+
 - **Sports: the NBA mode knows more leagues.** The NFL, the NHL, the WNBA and ten of football's, from the
   Premier League to the Champions League. Pick a league, then a team or all of them; a club's page has
   its cup ties and European nights too. The live scoreboard follows each; football shows its goals with
