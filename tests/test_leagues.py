@@ -166,6 +166,7 @@ def test_a_club_has_its_matches_of_every_competition(tmp_path, monkeypatch):
     monkeypatch.setattr(nba, "_get_json", get)
     games = nba.fetch_games("LIV", PREMIER)
     assert [(g.id, g.cup) for g in games] == [("1", ""), ("2", "Champions League"), ("3", "Carabao Cup"), ("4", "")]
+    assert [g.of for g in games] == ["", "uefa.champions", "eng.league_cup", ""]                # (whose channel its highlights are on)
     past, upcoming = nba.pick(games)
     assert [g.id for g in past] == ["1", "2"] and [g.id for g in upcoming] == ["3", "4"]
     # the other side of a European night is not of the league: it is known by its number, and so is its badge
@@ -179,10 +180,10 @@ def test_a_club_has_its_matches_of_every_competition(tmp_path, monkeypatch):
     live = nba.fetch_live("LIV", upcoming[0])
     assert asked == [PREMIER.api + "scoreboard/3"] and live.state == "in" and live.cup == "Carabao Cup" and live.clock == "12'"
     monkeypatch.setattr(nba, "_get", lambda url: (get(url), 1.0))
-    assert nba.fetch_one("LIV", upcoming[0])[0].cup == "Carabao Cup"
+    assert nba.fetch_one("LIV", upcoming[0])[0].cup == "Carabao Cup" and nba.fetch_one("LIV", upcoming[0])[0].of == live.of == "eng.league_cup"
     assert nba._board("LIV", live).tobytes() != nba._board("LIV", replace(live, cup="")).tobytes()
     # the leagues that are asked for by a team's short name know nothing of this
-    assert event(NBA, of=("some.cup", "Cup")).cup == "" and NBA.key_of("570", "BRU") == "BRU"
+    assert event(NBA, of=("some.cup", "Cup")).cup == "" and event(NBA, of=("some.cup", "Cup")).of == "" and NBA.key_of("570", "BRU") == "BRU"
 
 
 def test_hockey_and_the_nfl_keep_a_clock_that_runs_without_tenths():
@@ -277,9 +278,12 @@ def test_drawn_a_football_match_is_followed_minute_by_minute_and_a_goal_is_lit(t
     f.says = replace(f.says, state="post", detail="FT", clock="90'+5'", status="STATUS_FULL_TIME")
     over = f.frame(nba.LIVE_QUICK + 0.1)
     assert m.status == "FINAL LIV 1 – 1 EVE" and over.whole.tobytes() == nba.render_live("LIV", f.says, final=True).tobytes()
-    assert not asyncio.run(m._highlights()) and m._noted() == ""                                # not football's, so far
-    m.act("highlights")                                                                         # and the button says so
-    assert not asyncio.run(m._highlights()) and "the NBA, the NHL and the NFL, so far" in m._noted() and not m._asked
+    assert not asyncio.run(m._highlights()) and m._noted() == ""                                # (the list of games is not back yet)
+    m.act("highlights")                                                                         # football has highlights (tests/
+    assert not asyncio.run(m._highlights()) and m._noted() == "" and not m._asked               # test_highlights.py): nothing to say
+    wnba = nba.Nba({"league": "wnba", "team": BY_KEY["wnba"].teams[0].key})                     # the one league without them:
+    wnba.act("highlights")                                                                      # the button says so
+    assert not asyncio.run(wnba._highlights()) and "no highlights for the WNBA, so far" in wnba._noted() and not wnba._asked
 
 
 def play(words="1st & 10 at CAR 28", has="29", kind="Rush", result=None, red=False, by="29"):

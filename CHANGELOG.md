@@ -14,6 +14,10 @@ Settings; a newer one is offered there when the cooler has an older one.
   say. The list shows each one's last game and its next, either one's game takes over the screen, and
   Auto counts both. When both play at once, the game that began first has the screen, with the other's
   score in a line under it. Each one's last game has its highlights.
+- **Sports: highlights after a football match.** From the league's own YouTube channel or one of the two
+  clubs' own, and only a video put up when the match was played, so last season's game is not taken for
+  this one's. Tried on 80 matches: every one found in five leagues, about half of the European cups',
+  few in the Eredivisie, and none of another match. Cup ties and European nights too.
 
 ## 0.22.1 (2026-12-01)
 

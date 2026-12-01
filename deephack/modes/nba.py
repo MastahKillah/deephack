@@ -28,10 +28,11 @@ has its highlights, the older game's first.
 Data and logos come from ESPN's public (undocumented) scoreboard feed. Logos are downloaded on first use
 and cached in %APPDATA%\\deephack\\cache, a folder for each league; nothing is bundled with the app.
 
-**Highlights** (a setting, off unless switched on; needs the direct drawing firmware; the NBA, the NHL and the
-NFL: issue #75). When the picked team's game is over, its highlights are looked for on YouTube (highlights.py:
-both teams and the day in the title, or the NFL's season and week, or none), every ten minutes until they
-are there, and played once, between the final score above and the points per period below. Then the
+**Highlights** (a setting, off unless switched on; needs the direct drawing firmware; every league but the
+WNBA: issue #75). When the picked team's game is over, its highlights are looked for on YouTube (highlights.py:
+both teams and the day in the title, or the NFL's season and week, or a football match's on the league's
+or a club's own channel by the day they were put up, or none), every ten minutes until they are there, and
+played once, between the final score above and the points per period below (football's goals). Then the
 scores are back. The "Highlights" button plays the last game's again, or ends them.
 """
 from __future__ import annotations
@@ -119,6 +120,8 @@ class Side:
     id: str = ""                       # the feed's number for the team
     key: str = ""                      # what the team is called in the settings, when that is not `abbr` (two
                                        # teams of a league with one abbreviation: League.key_of)
+    name: str = ""                     # the feed's names for the team, whole and short ("Manchester United",
+    short: str = ""                    # "Man Utd"): what a football match's highlights are looked for by
 
 
 def _key(side: Side) -> str:
@@ -147,6 +150,8 @@ class Game:
     red: bool = False       # ... inside the other team's 20 yards
     week: int = 0           # the NFL: the feed's number for the week of the season, or of the playoffs (its
                             # highlights are titled by it); 0 before the season
+    of: str = ""            # football: `cup` as the feed's own name for that competition ("uefa.champions"): whose
+                            # channel the match's highlights are on goes by it
 
 
 def sides(game: Game) -> tuple[Side, Side]:
@@ -250,6 +255,11 @@ def _cup(event: dict, league: League) -> str:
     return str(of.get("abbreviation") or of.get("name") or "").removeprefix("UEFA ")
 
 
+def _of(event: dict, league: League) -> str:
+    """Football: the feed's own name for that competition ("esp.1"), when it is another than the league picked."""
+    return str((event.get("league") or {}).get("slug") or "") if _cup(event, league) else ""
+
+
 def _down(comp: dict, state: str, status: str, period: int) -> tuple[str, str, bool]:
     """The NFL between two plays: the down and distance in the feed's words, which side has the ball, and
     whether it is in the red zone. From the game's `situation`, which changes once a play (every 40 seconds
@@ -310,8 +320,9 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
                     score = _counted(score, sum(1 for note in notes if note[0] == c["homeAway"]))
             number = str(team.get("id") or "")
             key = league.key_of(number, team["abbreviation"])
+            called = (str(team.get("displayName") or ""), str(team.get("shortDisplayName") or "")) if league.sport.by_number else ("", "")
             sides[c["homeAway"]] = Side(team["abbreviation"], score, bool(c.get("winner")), logo,
-                                        record, lines, team.get("color"), number, key if key != team["abbreviation"] else "")
+                                        record, lines, team.get("color"), number, key if key != team["abbreviation"] else "", *called)
         when = datetime.fromisoformat(event["date"].replace("Z", "+00:00")).astimezone()
         left = status.get("clock") if league.sport.counts_down else None
         down = _down(comp, state, str(kind.get("name") or ""), period) if league.sport.downs else ("", "", False)
@@ -320,7 +331,7 @@ def parse_event(event: dict, league: League = NBA) -> Game | None:
                     sides["away"], sides["home"], str(status.get("displayClock") or ""),
                     float(left) if isinstance(left, (int, float)) else None, str(event.get("id") or ""),
                     league, str(kind.get("name") or ""), notes,
-                    playoff, _cup(event, league), *down, week)
+                    playoff, _cup(event, league), *down, week, _of(event, league))
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return None
 
@@ -439,7 +450,7 @@ def fetch_live(team: str, game: Game) -> Game | None:
         except urllib.error.HTTPError:
             g = None
         if g and team in (_key(g.away), _key(g.home)):
-            return replace(g, cup=game.cup)
+            return replace(g, cup=game.cup, of=game.of)
     for url in (api + "scoreboard", api + f"scoreboard?dates={us_date:%Y%m%d}"):
         for event in _get_json(url).get("events", []):
             g = parse_event(event, game.league)
@@ -459,7 +470,7 @@ def fetch_one(team: str, game: Game) -> tuple[Game | None, float | None]:
             data = None
         g = parse_event(data, game.league) if isinstance(data, dict) else None
         if g and team in (_key(g.away), _key(g.home)):
-            return replace(g, cup=game.cup), good
+            return replace(g, cup=game.cup, of=game.of), good
     return fetch_live(team, game), None
 
 
@@ -508,11 +519,28 @@ def reel_key(game: Game) -> str:
 
 
 def asked_for(game: Game) -> highlights.Played:
-    """A finished game as its highlights are looked for: the teams by their full names."""
+    """A finished game as its highlights are looked for: the teams by their full names. A football match
+    with what else its clubs are called (the feed's short name, and the words of a club's names that no
+    other club of the league has in its own: "Celta" is one club, "Real" and "Madrid" are several) and
+    with its score, which a title often has. It is asked for as a match of the competition it is of, when
+    that is one whose channel is known: a club picked under the Champions League plays at home most weeks."""
+    league = game.league
+
     def name(side: Side) -> str:
-        team = game.league.team(_key(side))
-        return team.name if team is not None else side.abbr
-    return highlights.Played(name(game.away), name(game.home), played_on(game), game.league.key, game.week, game.playoff)
+        team = league.team(_key(side))
+        return side.name or (team.name if team is not None else side.abbr)
+    if not league.sport.by_number:
+        return highlights.Played(name(game.away), name(game.home), played_on(game), league.key, game.week, game.playoff)
+    of = BY_KEY[game.of] if game.of in BY_KEY and game.of in highlights.RULES else league
+
+    def also(side: Side) -> tuple[str, ...]:
+        names = [n for n in (side.short, name(side)) if n]
+        taken = {word for team in of.teams if team.id != side.id for word in highlights.plain(team.name).split()}
+        words = [word for n in names for word in highlights.plain(n).split()
+                 if len(word) >= 4 and word not in highlights.FORMS and word not in taken]
+        return tuple(dict.fromkeys([*names[:1], *words]))
+    score = (_points(game.home.score), _points(game.away.score)) if game.state == "post" else None
+    return highlights.Played(name(game.away), name(game.home), played_on(game), of.key, also=(also(game.away), also(game.home)), score=score)
 
 
 # ------------------------------------------------------------------ logos
@@ -879,13 +907,14 @@ def render_reel(team: str, game: Game) -> Image.Image:
     video in the middle, the points per period below (as on the scoreboard)."""
     board = render_live(team, game)
     ours = game.away if _key(game.away) == team else game.home
-    tint = _rgb(ours.color, BG_TOP)
+    tint = _tint(ours.color)
     img = render.vertical_gradient(tuple(round(c * 0.45 + b * 0.55) for c, b in zip(tint, BG_TOP)), BG_BOTTOM).convert("RGBA")
     img.paste(board.crop((0, 468, W, H)), (0, 468))
     d = ImageDraw.Draw(img)
     f = render.font
-    a, h = _points(game.away.score), _points(game.home.score)
-    for side, cx, behind in ((game.away, 60, a < h), (game.home, W - 60, h < a)):
+    left, right = sides(game)                              # (as on the scoreboard: football's home team on the left)
+    a, h = _points(left.score), _points(right.score)
+    for side, cx, behind in ((left, 60, a < h), (right, W - 60, h < a)):
         mark = logo(side, 76, game.league)
         if mark is not None:
             img.alpha_composite(mark, (cx - mark.width // 2, 22 + (76 - mark.height) // 2))
@@ -893,7 +922,7 @@ def render_reel(team: str, game: Game) -> Image.Image:
         else:
             d.ellipse([cx - 34, 26, cx + 34, 94], fill=(60, 68, 96))
         d.text((cx, 108), side.abbr, font=f(render.BOLD, 22), fill=TEXT, anchor="ma")
-        d.text((W / 2 + (-62 if side is game.away else 62), 62), side.score or "0", font=f(render.BOLD, 46),
+        d.text((W / 2 + (-62 if side is left else 62), 62), side.score or "0", font=f(render.BOLD, 46),
                fill=DIM if behind else TEXT, anchor="mm")
     d.text((W / 2, 58), "–", font=f(render.LIGHT, 36), fill=DIM, anchor="mm")
     d.text((W / 2, 118), f"{game.detail or 'Final'} · highlights".upper(), font=f(render.BOLD, 15), fill=MUTED, anchor="mm")
@@ -953,13 +982,16 @@ class Nba(Mode):
                      "firmware each update is a write to the cooler's flash, hence the minutes. With the direct "
                      "drawing firmware the scoreboard follows the game whichever of them is picked: the feed is "
                      "asked every five to ten seconds, the clock runs, and a score lights up in its team's colour."),
-        Setting("highlights", "After your team's game (NBA, NHL, NFL)", "choice", "off",
+        Setting("highlights", "After your team's game", "choice", "off",
                 (("off", "The score"), ("play", "Its highlights, once, when YouTube has them")), live=True,
                 hint="Looked for every ten minutes after the final: a video that names both teams and the day (the "
                      "NFL's: the season and the week), the whole game's if there is one, from the league's own "
                      "channel where it has every game (the NHL, the NFL), else from any channel YouTube has "
-                     "verified. Then the scores again. The Highlights button plays the last game's any time, or "
-                     "ends them. Needs the direct drawing firmware. Not for football and the WNBA, so far."),
+                     "verified. A football match's are the league's own or one of the two clubs' own, put up "
+                     "when the match was played: most leagues have every match, the Premier League's and the "
+                     "European cups' are the clubs' own and not always there. Then the scores again. The "
+                     "Highlights button plays the last game's any time, or ends them. Needs the direct drawing "
+                     "firmware. Not for the WNBA, so far."),
         video.SOUND,
         Setting("highlights_key", "Key for the highlights", "shortcut", "", action="highlights",
                 hint="Plays the last game's highlights, or ends them: whatever window is in front, while this mode "
@@ -1101,7 +1133,7 @@ class Nba(Mode):
         With two teams picked, each one's last game has its own: the older game's first."""
         known = any(league.key in highlights.RULES for league, _ in self.follows)      # (how a league's videos are
         if self._asked and not known:                                       # named is all the search knows: highlights.py)
-            self._tell(" · highlights are for the NBA, the NHL and the NFL, so far")       # the button, with another picked
+            self._tell(f" · no highlights for the {self.league.name}, so far")              # the button, with another picked
         games = [last for last in self._last_games() if last[1].league.key in highlights.RULES]
         if not games or not self.direct:
             if self._reel is not None:
@@ -1169,7 +1201,8 @@ class Nba(Mode):
         reel.ask()
         seq, frame = reel.latest()
         game = self._reel_of[2]
-        self.status = f"Highlights: {game.away.abbr} at {game.home.abbr}" + (
+        named = versus(game) if game.league.sport.home_first else f"{game.away.abbr} at {game.home.abbr}"
+        self.status = f"Highlights: {named}" + (
             f" · {video.clock_text(reel.position)} of {video.clock_text(reel.duration)}" if reel.duration else " · opening…")
         if frame is None or seq == self._reel_seq:
             return None

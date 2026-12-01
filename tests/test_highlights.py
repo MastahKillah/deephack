@@ -9,7 +9,7 @@ import av
 import pytest
 
 from deephack import highlights
-from deephack.highlights import Played, Seen, judge, pick
+from deephack.highlights import Look, Played, Seen, judge, pick
 from deephack.modes import nba, video
 from deephack.modes.base import Part
 from deephack.modes.leagues import BY_KEY, NBA
@@ -104,7 +104,7 @@ def test_the_nhl_has_every_game_on_its_own_channel_by_the_day():
             (replace(NHLS, channel="NHL and Flyers", verified=False), "posted together, as the search has it")):
         assert judge(candidate, FLYERS) is None, why
     assert judge(NHLS, replace(FLYERS, league="nba")) is not None           # (the NBA's rules take any verified channel)
-    assert judge(NHLS, replace(FLYERS, league="eng.1")) is None and highlights.find(replace(FLYERS, league="eng.1"), search=None) is None
+    assert judge(NHLS, replace(FLYERS, league="wnba")) is None and highlights.find(replace(FLYERS, league="wnba"), search=None) is None
     assert highlights.questions(FLYERS) == ("NHL highlights Flyers vs Maple Leafs November 30, 2026",
                                             "Toronto Maple Leafs vs Philadelphia Flyers highlights November 30, 2026")
 
@@ -186,6 +186,134 @@ def test_a_video_the_league_posted_together_with_a_team_is_looked_at_by_itself()
     assert highlights.find(game, search=lambda played: [joint, teams], whose=whose("@NFL")).id == "j"
     asked.clear()
     assert pick([NFLS, replace(NFLS, id="v", channel="NFL and Jets")], JETS, whose("@NFL")) is NFLS and asked == []       # a verified one is not asked about
+
+
+# ---------------------------------------------------------------- football's (issue #75)
+DERBY = Played("Liverpool", "Everton", date(2026, 11, 29), "eng.1", also=(("Liverpool",), ("Everton",)), score=(1, 1))
+CELTA = Played("Villarreal", "Celta Vigo", date(2026, 11, 29), "esp.1", also=(("Villarreal",), ("Celta Vigo", "celta", "vigo")), score=(1, 2))
+LALIGA = Candidate("l", "CELTA 1 - 2 VILLARREAL CF | HIGHLIGHTS LALIGA EA SPORTS", "LALIGA EA SPORTS", 195, 300_000, True)
+REDS = Candidate("r", "Highlights: Everton 1-1 Liverpool | Szoboszlai Scores In Merseyside Derby | Premier League", "Liverpool FC", 120, 400_000, True)
+LONG = Candidate("x", "Extended Highlights: Everton 1-1 Liverpool | Premier League", "Liverpool FC", 597, 150_000, True)
+
+
+def test_a_football_matchs_highlights_are_the_leagues_own_or_one_of_the_two_clubs_own():
+    """Titles as they were on YouTube on 1 Dec 2026, for the matches of 25 to 30 November."""
+    assert judge(LALIGA, CELTA) is not None and judge(REDS, DERBY) is not None and judge(LONG, DERBY) > judge(REDS, DERBY)
+    for title, channel, game in (
+            ("ANGERS SCO - RC LENS (2-5) | Week 12 - Ligue 1 McDonald's 26/27", "Ligue 1 McDonald’s",       # the score, and no word for it
+             Played("Lens", "Angers", date(2026, 11, 28), "fra.1", also=(("Lens",), ("Angers",)), score=(2, 5))),
+            ("OLYMPIQUE LYONNAIS - AS MONACO (1-3) | Week 12 - Ligue 1 McDonald's 26/27", "Ligue 1 McDonald’s",
+             Played("AS Monaco", "Lyon", date(2026, 11, 29), "fra.1", also=(("Monaco", "monaco"), ("Lyon", "lyon")), score=(1, 3))),
+            ("Thuram Scores Twice in Inter Haul! | INTER-GENOA | HIGHLIGHTS | Serie A 2026/27", "Serie A",
+             Played("Genoa", "Internazionale", date(2026, 11, 28), "ita.1", also=(("Genoa", "genoa"), ("Inter Milan", "internazionale")), score=(4, 0))),
+            ("Resumo: Benfica 4-0 Famalicão (Liga 26/27 #12)", "VSPORTS - Liga Portugal",
+             Played("FC Famalicao", "Benfica", date(2026, 11, 30), "por.1", also=(("FC Famalicao", "famalicao"), ("Benfica", "benfica")), score=(4, 0))),
+            ("Huge Point Against Bayern! | HAMBURGER SV - FC BAYERN | Highlights | Matchday 11 – Bundesliga 26/27", "Bundesliga",
+             Played("Bayern Munich", "Hamburg SV", date(2026, 11, 28), "ger.1", also=(("Bayern", "bayern", "munich"), ("Hamburg", "hamburg")), score=(0, 0))),
+            ("Columbus Crew vs. Inter Miami CF | Full Match Highlights | 2026 Audi MLS Cup Playoffs", "Major League Soccer",
+             Played("Inter Miami CF", "Columbus Crew", date(2026, 11, 28), "usa.1", also=(("Miami", "miami"), ("Columbus", "columbus", "crew")), score=(1, 0))),
+            ("Brighton & Hove Albion 0 Newcastle United 1 | EXTENDED Premier League Highlights", "Newcastle United",      # no score as one
+             Played("Newcastle United", "Brighton & Hove Albion", date(2026, 11, 29), "eng.1", also=(("Newcastle", "newcastle"), ("Brighton", "brighton", "hove", "albion")), score=(0, 1))),
+            ("Manchester United 0-4 Brentford | Wilson, Ajer & Schade score 🎯 | Extended Premier League Highlights", "Brentford Football Club",
+             Played("Brentford", "Manchester United", date(2026, 11, 28), "eng.1", also=(("Brentford", "brentford"), ("Man Utd",)), score=(0, 4))),
+            ("Man Utd 0-4 Brentford | Highlights", "Manchester United",
+             Played("Brentford", "Manchester United", date(2026, 11, 28), "eng.1", also=(("Brentford", "brentford"), ("Man Utd",)), score=(0, 4))),
+            ("PSG 2-2 ROMA | UCL HIGHLIGHTS 2026-27", "AS Roma",                                           # a season is not a score
+             Played("AS Roma", "Paris Saint-Germain", date(2026, 11, 25), "uefa.champions", also=(("AS Roma", "roma"), ("PSG", "paris", "saint", "germain")), score=(2, 2))),
+            ("Atlético de Madrid 2-0 Viking | ⚽ Sørloth & Julián Alvarez | HIGHLIGHTS, UCL - MD5", "Atlético de Madrid",
+             Played("Viking FK", "Atlético Madrid", date(2026, 11, 25), "uefa.champions", also=(("Viking FK", "viking"), ("Atlético", "atletico")), score=(2, 0)))):
+        assert judge(Candidate("v", title, channel, 200, 1, True), game) is not None, title
+
+
+def test_what_is_not_a_football_matchs_highlights():
+    def said(title, channel="Liverpool FC", seconds=200, verified=True, game=DERBY):
+        return judge(Candidate("v", title, channel, seconds, 1, verified), game)
+    assert said("Highlights: Everton 1-1 Liverpool") is not None and said("Highlights: Everton 1-1 Liverpool", "Everton Football Club") is not None
+    for title, channel, why in (
+            ("Everton vs Liverpool - Highlights", "Setanta Sports Premier League", "somebody who shows the league somewhere"),
+            ("Everton vs Liverpool 1-1 HIGHLIGHTS | Premier League 2026/27", "Dollar VFX", "anybody, verified or not"),
+            ("🔴 Everton vs Liverpool 1 - 1 | HIGHLIGHTS & GOALS | Premier League 2026 – Live eFootball Simulation", "Liverpool FC", "a video game"),
+            ("EVERTON 1-2 LIVERPOOL | Premier League Highlights", "Everton Football Club", "another season's match, by its score"),
+            ("Liverpool Fans MISERABLE 😖 Reactions to Everton 1-1 Liverpool | Highlights", "Liverpool FC", "people watching"),
+            ("\"Our finishing wasn't sharp enough.\" | Press Conference | Everton 1-1 Liverpool | Highlights", "Liverpool FC", "the press conference"),
+            ("Highlights: Everton Women 1-1 Liverpool Women", "Liverpool FC", "the women's match"),
+            ("Highlights: Liverpool U21 1-1 Everton U21", "Liverpool FC", "the reserves'"),
+            ("Everton 1-1 Liverpool | Inside Anfield", "Liverpool FC", "not highlights"),
+            ("Highlights: Arsenal 1-1 Liverpool", "Liverpool FC", "another match"),
+            ("Highlights: Everton 1-1 Liverpool", "Liverpool Fan TV", "not the club's own")):
+        assert said(title, channel) is None, why
+    assert said("Highlights: Everton 1-1 Liverpool", verified=False) is None and said("Highlights: Everton 1-1 Liverpool", seconds=40) is None
+    assert said("CELTA 1 - 2 VILLARREAL CF", "LALIGA EA SPORTS", game=CELTA) is not None              # the league's own may say the score only
+    assert said("CELTA 1 - 2 VILLARREAL CF", "RC Celta", game=CELTA) is None                           # a club's has to say what it is
+    assert said("RC CELTA 3 - 2 VILLARREAL CF | HIGHLIGHTS LALIGA EA SPORTS", "LALIGA EA SPORTS", game=CELTA) is None
+    assert said("Highlights | Celta 1-2 Villarreal", "RC Celta", game=CELTA) is not None              # "Celta" is that club's alone
+    assert said("Highlights: Everton 1-1 Liverpool", game=replace(DERBY, league="uefa.champions")) is not None        # any competition's
+    assert highlights.its_scores("PSG 2-2 ROMA | UCL 2026-27 (0 - 1 at the half), 3:1 on 27/11/26") == {(2, 2), (0, 1), (3, 1)}
+    assert highlights.called("Internazionale", ("Inter Milan",)) == ("internazionale", "inter milan", "inter")
+    assert highlights.called("FC Cologne") == ("fc cologne", "cologne", "koln") and highlights.bare("Official Brighton & Hove Albion FC") == "brighton hove albion"
+
+
+def test_a_football_match_is_told_by_the_day_its_highlights_were_put_up():
+    """Two clubs meet every season, and few titles say which season's match they are of."""
+    older = replace(LALIGA, id="o", views=900_000)                                 # last season's, with the same score
+    days = {"l": Look("@LaLiga", date(2026, 11, 29)), "o": Look("@LaLiga", date(2025, 12, 14))}
+    asked = []
+
+    def look(candidate):
+        asked.append(candidate.id)
+        if isinstance(days[candidate.id], Exception):
+            raise days[candidate.id]
+        return days[candidate.id]
+    assert pick([LALIGA, older], CELTA, look=look) is LALIGA and asked == ["o", "l"]              # the best first, and on until one is it
+    assert pick([LALIGA, older], CELTA) is None and highlights.find(CELTA, search=lambda game: [older], look=look) is None
+    for put_up, found in ((date(2026, 11, 28), True), (date(2026, 11, 27), False), (date(2026, 12, 3), True), (date(2026, 12, 4), False)):
+        days["l"] = Look("@LaLiga", put_up)                # from the day before (a match at night, by America's day) to four after
+        assert (pick([LALIGA], CELTA, look=look) is LALIGA) is found
+    days["l"] = Look("@laliga-fans", date(2026, 11, 29))                           # a channel that is only called as the league's is
+    assert pick([LALIGA], CELTA, look=look) is None
+    days["l"] = Look("@LALIGA", date(2026, 11, 29))
+    assert pick([LALIGA], CELTA, look=look) is LALIGA
+    days.update(l=OSError("no net"), r=Look("@LiverpoolFC", date(2026, 11, 30)), x=Look("@LiverpoolFC", date(2026, 12, 1)))
+    assert pick([LALIGA], CELTA, look=look) is None                                # not known to be it: not it
+    assert pick([REDS, LONG], DERBY, look=look) is LONG                            # a club's own, whatever its handle; the longer one
+    asked.clear()
+    many = [replace(REDS, id=str(i), views=i) for i in range(8)]
+    days.update({str(i): Look("@LiverpoolFC", date(2024, 4, 24)) for i in range(8)})
+    assert pick(many, DERBY, look=look) is None and asked == ["7", "6", "5", "4", "3"]             # five looks at most
+    assert highlights.find(DERBY, search=lambda game: [REDS], look=lambda candidate: days["r"]) is REDS
+
+
+def test_what_youtube_is_asked_for_a_football_match_and_what_the_mode_knows_of_its_clubs():
+    assert highlights.questions(DERBY) == ("Everton vs Liverpool highlights November 29, 2026", "Everton 1-1 Liverpool highlights",
+                                           "Premier League highlights Everton Liverpool")
+    assert highlights.questions(replace(CELTA, score=None))[1] == "Celta Vigo vs Villarreal highlights"
+    premier, laliga = BY_KEY["eng.1"], BY_KEY["esp.1"]
+
+    def match(league, home, away, score=("0", "4")):
+        return nba.Game(datetime(2026, 11, 28, 17, 30).astimezone(), "post", "FT", 2,
+                        nba.Side(away[0], score[1], True, None, id=away[1], name=away[2], short=away[3]),
+                        nba.Side(home[0], score[0], False, None, id=home[1], name=home[2], short=home[3]), league=league)
+    asked = nba.asked_for(match(premier, ("MAN", "360", "Manchester United", "Man Utd"), ("BRE", "337", "Brentford", "Brentford")))
+    assert (asked.home, asked.away, asked.league, asked.score, asked.day) == ("Manchester United", "Brentford", "eng.1", (0, 4), date(2026, 11, 28))
+    assert asked.also == (("Brentford", "brentford"), ("Man Utd",))                # "Manchester" and "United" are other clubs' too
+    real = nba.asked_for(match(laliga, ("RMA", "86", "Real Madrid", "Real Madrid"), ("ALA", "96", "Alavés", "Alavés"), ("1", "2")))
+    assert real.also == (("Alavés", "alaves"), ("Real Madrid",)) and real.score == (1, 2)
+    cup = nba.asked_for(match(premier, ("LIV", "364", "Liverpool", "Liverpool"), ("POR", "437", "FC Porto", "FC Porto")))      # a club of no list
+    assert cup.also == (("FC Porto", "porto"), ("Liverpool", "liverpool")) and cup.away == "FC Porto"
+    plain = nba.asked_for(match(premier, ("LIV", "364", "", ""), ("EVE", "368", "", "")))        # no names in the feed: the list's
+    assert (plain.home, plain.away) == ("Liverpool", "Everton") and plain.also[0][0] == "Everton"
+    on = replace(match(premier, ("LIV", "364", "Liverpool", "Liverpool"), ("EVE", "368", "Everton", "Everton")), state="in")
+    assert nba.asked_for(on).score is None
+    # a club picked under a European cup plays in its own league most weeks, whose channel has that match
+    europa = BY_KEY["uefa.europa"]
+    basque = match(europa, ("RSO", "89", "Real Sociedad", "Real Sociedad"), ("SEV", "243", "Sevilla", "Sevilla"), ("2", "4"))
+    assert nba.asked_for(basque).league == "uefa.europa" and "real" in nba.asked_for(basque).also[1]      # (one "Real" in that cup)
+    at_home = nba.asked_for(replace(basque, of="esp.1", cup="LALIGA"))
+    assert at_home.league == "esp.1" and at_home.also == (("Sevilla", "sevilla"), ("Real Sociedad", "sociedad"))
+    assert nba.asked_for(replace(basque, of="esp.copa_del_rey", cup="Copa del Rey")).league == "uefa.europa"       # a cup of no channel
+    night = nba.asked_for(replace(match(premier, ("LIV", "364", "Liverpool", "Liverpool"), ("POR", "437", "FC Porto", "FC Porto")),
+                                  of="uefa.champions", cup="Champions League"))
+    assert night.league == "uefa.champions" and judge(Candidate("v", "Highlights: Liverpool 0-4 FC Porto", "Liverpool FC", 120, 1, True), night) is not None
 
 
 # ---------------------------------------------------------------- the mode
@@ -431,6 +559,32 @@ def test_with_two_teams_each_ones_last_game_has_its_highlights_the_older_games_f
         mode._next_look.clear()
         await steps(mode, 3)
         assert world.searched[2:] == ["New York Jets"]
+
+    asyncio.run(main())
+
+
+def test_a_football_matchs_highlights_play_in_the_mode_with_the_home_team_on_the_left(tmp_path, monkeypatch):
+    async def main():
+        mode, world = make(tmp_path, monkeypatch, {"league": "eng.1", "team": "LIV"})
+        home = nba.Side("LIV", "1", False, None, color="c8102e", id="364", name="Liverpool", short="Liverpool")
+        away = nba.Side("EVE", "1", False, None, color="003399", id="368", name="Everton", short="Everton")
+        game = nba.Game(datetime.now().astimezone() - timedelta(hours=5), "post", "FT", 2, away, home, league=BY_KEY["eng.1"],
+                        notes=(("home", "12'", "M. Salah", ""), ("away", "80'", "J. Tarkowski", "")))
+        world.game, world.found = game, REDS
+        mode._details = lambda team, game: game
+        pictures = await steps(mode, 8)
+        asked = world.searched[0]
+        assert (asked.home, asked.away, asked.league, asked.score, asked.day) == ("Liverpool", "Everton", "eng.1", (1, 1), nba.played_on(game))
+        assert asked.also == (("Everton", "everton"), ("Liverpool", "liverpool"))
+        assert world.reels[0].source == REDS.link and mode.status.startswith("Highlights: LIV v EVE · ")
+        page = pictures[-1].page
+        assert page.tobytes() == nba.render_reel("LIV", game).tobytes()
+        american = nba.render_reel("LIV", replace(game, league=NBA))                # the away team on the left there
+        assert page.crop((0, 100, 240, 140)).tobytes() != american.crop((0, 100, 240, 140)).tobytes()
+        assert page.crop((0, 100, 120, 140)).tobytes() == american.crop((360, 100, 480, 140)).tobytes()      # "LIV", under its mark
+        world.reels[0].on_end()
+        await steps(mode, 3)
+        assert mode._seen.get(nba.reel_key(game))["played"] is True and nba.reel_key(game).startswith("eng.1:")
 
     asyncio.run(main())
 
