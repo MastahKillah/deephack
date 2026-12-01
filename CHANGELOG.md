@@ -8,7 +8,7 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
-## Unreleased
+## 0.22.0 (2026-12-01)
 
 - **Sports: highlights after an NHL or an NFL game too.** What the NBA had: with the setting on, your
   team's finished game plays its highlights once, from the league's own YouTube channel. Tried on 51 NHL
