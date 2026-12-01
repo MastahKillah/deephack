@@ -1,7 +1,7 @@
 """The firmware update sender (deephack.firmware, which tools/fw/flash.py and the app use) against the
 emulated stock firmware: the image must arrive as FW_update.bin, byte for byte, and the firmware must
 then restart; an update that arrives damaged or not at all must leave nothing behind. What the
-bootloader does with the file is beyond the emulator. Nothing here touches a real cooler."""
+bootloader does with the file is tests/test_bootloader.py. Nothing here touches a real cooler."""
 import os
 import struct
 import sys

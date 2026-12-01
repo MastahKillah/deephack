@@ -232,7 +232,8 @@ rules (complete uploads with matching checksums, 480x640 JPEGs, existing slots, 
 a stored image, never the erase commands) and fails any test that breaks one. To run them:
 `pip install -e .[dev]`, then `python -m pytest`. GitHub runs them on every pull request and on every
 push to `main` (`.github/workflows/tests.yml`). The tests that run DeepCool's firmware in the emulator
-are skipped where its image is not installed, which is everywhere but a PC with DeepCool's app.
+are skipped where its image is not installed, which is everywhere but a PC with DeepCool's app; those
+of the bootloader also need its dump, read out of a cooler with `tools/fw/dump.py`.
 
 To let Auto pick the mode, set `claims` to a few words saying when it has something to show
 (`claims = "music playing"`), keep `self.active` up to date in `frame()`, and add the class to
@@ -474,11 +475,13 @@ it and renamed `FW_update.bin` on the memory card inside
 nothing a cooler says over USB tells them apart; the app says so before it sends anything. Read "Which
 firmware" and "Direct drawing" in [docs/firmware-analysis.md](docs/firmware-analysis.md) first. A cooler
 that reports 2.71 would be downgraded by it, and there is no 2.71 image to go back to. What can be tested
-without a cooler is: the
-sender against the stock firmware in the emulator (the image arrives byte for byte and the firmware
-restarts; an image that arrives damaged or short is not stored, and "dcldfinish" calls such an upload
-off), and the app's part against a model of the cooler. What cannot be is the bootloader, which does
-the flashing: it is not in the update file.
+without a cooler is: the sender against the stock firmware in the emulator (the image arrives byte for
+byte and the firmware restarts; an image that arrives damaged or short is not stored, and "dcldfinish"
+calls such an upload off), the app's part against a model of the cooler, and the bootloader, which does
+the flashing and is
+not in the update file: the one read out of one cooler runs in the emulator
+(`tools/emu/loader.py`, `tests/test_bootloader.py`: it installs the file the firmware stored, and the
+firmware it wrote starts and answers). What cannot be tested is another cooler's bootloader and chip.
 
 `python -m deephack.device --help` exposes the driver on the command line.
 

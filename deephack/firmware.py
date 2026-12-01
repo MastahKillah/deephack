@@ -2,8 +2,8 @@
 
 FLASHING CAN KILL THE COOLER'S SCREEN. What happens: an upload like a picture's, but with file type 0.
 The running firmware stores the data as FW_update.bin on its SD card and restarts the chip; the
-bootloader, which nobody here has seen (it is not in the update file), then writes the file over the
-firmware. Nothing can be done from USB while that runs, and nothing afterwards if the new firmware does
+bootloader (not in the update file; one cooler's was read out, and runs in the emulator:
+tools/emu/loader.py) then writes the file over the firmware. Nothing can be done from USB while that runs, and nothing afterwards if the new firmware does
 not start: there is no way back short of a debug probe on the board.
 
 Two images can be sent, both v2.70:

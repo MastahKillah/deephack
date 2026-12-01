@@ -68,11 +68,15 @@ class EmulatedUsb:
 
 class EmulatedCooler:
     def __init__(self, files: dict[str, bytes] | None = None, ui: bytes | None = None,
-                 firmware: Path = boot.DEFAULT_IMAGE, functions: Path | None = None):
-        """`files`: what is on the SD card at power-on. `ui`: the ui.bin on the serial flash."""
-        flash = fat.build({"ui.bin": ui or uibin.stock()})
-        self.machine = boot.Machine(Path(firmware).read_bytes(), functions, flash=flash)
-        self.machine.sd.load(fat.build(files or {}, megabytes=64, cluster_sectors=8, label="COOLER"))
+                 firmware: Path = boot.DEFAULT_IMAGE, functions: Path | None = None, machine: boot.Machine | None = None):
+        """`files`: what is on the SD card at power-on. `ui`: the ui.bin on the serial flash. `machine`: one that
+        is made already, with its card and its flash (loader.py's: a chip that starts in its bootloader)."""
+        if machine is None:
+            machine = boot.Machine(Path(firmware).read_bytes(), functions, flash=fat.build({"ui.bin": ui or uibin.stock()}))
+            machine.sd.load(fat.build(files or {}, megabytes=64, cluster_sectors=8, label="COOLER"))
+        else:
+            machine.uc.mem_write(READY, b"\0")       # whatever ran before the firmware may have left anything there
+        self.machine = machine
         self.machine.block_budget, outcome = 0, "still running"
         while not self.machine.uc.mem_read(READY, 1)[0]:
             if sum(self.machine.blocks.values()) >= BOOT_LIMIT or self.machine.stuck is not None:

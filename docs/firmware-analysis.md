@@ -477,7 +477,8 @@ cooler gets whole pictures as before. The NBA mode's highlights are the first to
 
 **The bootloader** (`captures/bootloader.bin`, 0 to `0xE000`, of which `0x6160` are used; read twice
 in 0.9 s). It says what it does on a debug port: "Deep Cool bootloader start", "Check if FW_update.bin
-is existed.", "File size", "Uninstall APP", "Install APP", "Reboot". Read off its code, not seen running:
+is existed.", "File size", "Uninstall APP", "Install APP", "Reboot". Read off its code, and since 1 Dec
+2026 run in the emulator, which did what the code had said (the last point of this list):
 
 - At every start it mounts the SD card and looks for `SD:FW_update.bin`. Without one it jumps to the
   firmware at `0xE000`.
@@ -503,6 +504,22 @@ is existed.", "File size", "Uninstall APP", "Install APP", "Reboot". Read off it
   erased ("Uninstall APP") and written ("Install APP"), so a log says where a start stopped.
 - So the chip's flash is 512 KiB, the firmware's area is all of it above the bootloader, and DeepCool's
   image leaves 15 848 bytes of it free.
+- **In the emulator** (1 Dec 2026): `tools/emu/loader.py` runs the dump from the chip's reset, with an SD
+  card in the slot and the ROM's erase and write modelled from how they are called;
+  `tests/test_bootloader.py` holds what was seen:
+  - the update file alone on the card (issue #79's card): it prints its steps, erases all 114 sectors,
+    writes the file, leaves `FW_APP.bin` and `FW_Backups.bin` as copies, deletes the file and starts what
+    it wrote. The direct drawing image installed that way boots and answers with its patch's version;
+  - the file as the emulated firmware itself stored it is found and installed the same way: both halves
+    of a flash, without a cooler;
+  - a folder in the file's place and no backup: "Failed to open boot.bin file!", "Read backup file.",
+    and the endless loop at `0x2AC`. With a `FW_Backups.bin` on the card, that is installed;
+  - a file of no bytes: nothing erased, the firmware started, two empty copies left on the card;
+  - an erase that does not come back: the log ends with the first "Uninstall APP" line, nothing is
+    erased, the file is still on the card and there are no copies. That is what #79's cooler looked like;
+  - a file longer than the area: written up to the last sector of the chip's flash and no further.
+
+  An install of DeepCool's image is 2.5 million code blocks, six seconds here.
 
 **Version 5: the start screen.** While it starts the cooler shows DeepCool's logo for four seconds
 (screen `01`, see "Screens"): pictures from `ui.bin` on the serial flash, which nothing reaches. The
@@ -1308,8 +1325,11 @@ handler (IRQ 77, `0x34AEC`), with the register names of the swm341-pac crate. Ba
   afterwards it clears `TXSR` with `0xA`.
 - Set-configuration arms OUT endpoints 1 and 2.
 
-Not covered, ever: the bootloader below `0xE000` (not in the update file), which is what decides
-whether a flashed image is accepted. The emulator makes patches testable; it cannot make flashing safe.
+Not covered at first: the bootloader below `0xE000` (not in the update file), which is what decides
+whether a flashed image is accepted. Since it was read out of the cooler it runs here too
+(`tools/emu/loader.py`, see "Versions 4 to 6"): one cooler's bootloader, with the chip's ROM routines
+for its own flash modelled. The emulator makes patches and their install testable; it cannot make
+flashing safe, since another cooler's bootloader and chip are its own (issue #79).
 
 ## Open questions
 

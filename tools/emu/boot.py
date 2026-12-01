@@ -140,6 +140,8 @@ class Machine:
         self._interrupted = None                # the saved CPU state while an interrupt handler runs
         self._fire: int | None = None           # exception number to take at the next stop
         self._until_tick = BLOCKS_PER_TICK
+        self.blocks_per_tick = BLOCKS_PER_TICK
+        self.floor = APP                        # code below this is a wild jump (loader.py: 0, the bootloader runs there)
         self.ticks = 0
         self.block_budget = 3_000_000
         self.names = self._load_names(functions)
@@ -218,7 +220,7 @@ class Machine:
     def _on_block(self, uc, address, size, data):
         self.blocks[address] += 1
         self.trail.append(address)
-        if address < APP:                            # below the image: a call through a null or broken pointer
+        if address < self.floor:                     # below the image: a call through a null or broken pointer
             self.crashed = (address, uc.reg_read(UC_ARM_REG_LR) & ~1)
             self.stuck = address
             uc.emu_stop()
@@ -238,7 +240,7 @@ class Machine:
             self._spin = 0                               # otherwise a loop that works (clearing memory, copying)
         self._until_tick -= 1
         if self._until_tick <= 0 and self._ticking():
-            self._until_tick = BLOCKS_PER_TICK
+            self._until_tick = self.blocks_per_tick
             self._fire = 15                          # SysTick
             uc.emu_stop()
         elif not self._until_tick & 7 and self.usb.interrupt() and not uc.reg_read(UC_ARM_REG_PRIMASK):
@@ -251,6 +253,10 @@ class Machine:
 
     def _registers(self) -> tuple:
         return tuple(self.uc.reg_read(r) for r in range(UC_ARM_REG_R0, UC_ARM_REG_R0 + 13))
+
+    def _vector(self, number: int) -> int:
+        """The handler of exception `number`: the image's vector table."""
+        return struct.unpack("<I", self.uc.mem_read(APP + 4 * number, 4))[0]
 
     def _ticking(self) -> bool:
         """SysTick is enabled with its interrupt on."""
@@ -279,7 +285,7 @@ class Machine:
                 if self._fire is not None:           # stopped at a block boundary to take an interrupt
                     self._interrupted = self.uc.context_save()
                     self.ticks += self._fire == 15
-                    handler = struct.unpack("<I", self.uc.mem_read(APP + 4 * self._fire, 4))[0]
+                    handler = self._vector(self._fire)
                     self.uc.reg_write(UC_ARM_REG_SP, (self.uc.reg_read(UC_ARM_REG_SP) - 0x40) & ~7)
                     self.uc.reg_write(UC_ARM_REG_LR, IRQ_RETURN | 1)
                     # not in an IT block any more: without this the handler's first instructions stay

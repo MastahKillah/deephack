@@ -3,8 +3,8 @@
     python tools/fw/dump.py bootloader                 the 56 KiB below the firmware, to captures/bootloader.bin
     python tools/fw/dump.py range 0x7C000 0x1000       any stretch of its flash or RAM, to captures/
 
-The bootloader is the part of the cooler nobody here has seen: it is not in the update file, and it is
-what writes a new firmware over the old one. Reading it changes nothing on the cooler. Everything is read
+The bootloader was the part of the cooler nobody here had seen: it is not in the update file, and it is
+what writes a new firmware over the old one (tools/emu/loader.py runs what this reads out). Reading it changes nothing on the cooler. Everything is read
 twice and the two readings are compared.
 
 Only the chip's flash (0 to 0x80000), its RAM and the SDRAM can be asked for (deephack.device.READABLE):

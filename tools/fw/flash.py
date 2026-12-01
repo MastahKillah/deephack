@@ -5,8 +5,8 @@
     python tools/fw/flash.py check                            only say what the cooler runs now
 
 What happens: an upload like a picture's, but with file type 0. The running firmware stores the data as
-FW_update.bin on its SD card and restarts the chip (through its watchdog); the bootloader, which nobody
-here has seen, then writes the file over the firmware. Nothing can be done from USB while that runs,
+FW_update.bin on its SD card and restarts the chip (through its watchdog); the bootloader then writes
+the file over the firmware (tools/emu/loader.py runs one cooler's in the emulator). Nothing can be done from USB while that runs,
 and nothing from USB afterwards if the new firmware does not start: there is no way back short of a
 debug probe on the board. Do not unplug or switch off while it runs.
 
