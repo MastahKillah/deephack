@@ -309,11 +309,11 @@ def test_they_are_looked_for_again_until_youtube_has_them(tmp_path, monkeypatch)
         await steps(mode, 5)
         assert len(world.searched) == 1                                      # not at every look
         world.found = OSError("no net")
-        mode._next_look = 0.0                                                # ten minutes later
+        mode._next_look.clear()                                              # ten minutes later
         await steps(mode, 4)
         assert len(world.searched) == 2 and world.reels == []
         world.found = WHOLE
-        mode._next_look = 0.0
+        mode._next_look.clear()
         await steps(mode, 5)
         assert len(world.searched) == 3 and len(world.reels) == 1
 
@@ -390,6 +390,47 @@ def test_another_leagues_highlights_play_in_the_mode(tmp_path, monkeypatch):
         assert nba.asked_for(replace(game, playoff=True, week=1)) == replace(JETS, day=nba.played_on(game), week=1, playoff=True)
         unknown = replace(game, away=side("XXX", 1))                         # a team the league's list does not have
         assert nba.asked_for(unknown).away == "XXX"
+
+    asyncio.run(main())
+
+
+def test_with_two_teams_each_ones_last_game_has_its_highlights_the_older_games_first(tmp_path, monkeypatch):
+    """Issue #74."""
+    def two(folder, found):
+        folder.mkdir()
+        mode, world = make(folder, monkeypatch, {"league2": "nfl", "team2": "NYJ"})
+        jets = nba.Game(datetime.now().astimezone() - timedelta(hours=6), "post", "Final", 4, side("NYJ", 23), side("MIA", 12),
+                        league=NFL, week=12)
+        lists = {"BOS": [world.game], "NYJ": [jets]}                         # the Celtics' game ended three hours ago
+        monkeypatch.setattr(nba, "fetch_games", lambda team, league=None: lists[team])
+        mode._details = lambda team, game: game
+        mode._find = lambda played: world.searched.append(played.away) or found.get(played.away)
+        return mode, world, jets
+
+    async def main():
+        mode, world, jets = two(tmp_path / "both", {"New York Jets": NFLS, "Boston Celtics": WHOLE})
+        await steps(mode, 6)
+        assert world.searched == ["New York Jets"] and world.reels[0].source == NFLS.link and mode.status.startswith("Highlights: NYJ at MIA")
+        world.reels[0].on_end()
+        await steps(mode, 6)
+        assert world.searched == ["New York Jets", "Boston Celtics"] and world.reels[1].source == WHOLE.link
+        assert mode.status.startswith("Highlights: BOS at GS")
+        world.reels[1].on_end()
+        await steps(mode, 4)
+        assert len(world.reels) == 2 and all(mode._seen.get(nba.reel_key(g))["played"] for g in (jets, world.game))
+        mode.act("highlights")                                               # the button: the newest game's
+        await steps(mode, 4)
+        assert world.reels[2].source == WHOLE.link and len(world.searched) == 2
+
+        mode, world, jets = two(tmp_path / "one", {"Boston Celtics": WHOLE})  # the older game's are not on YouTube yet:
+        await steps(mode, 8)                                                 # the other's do not wait for them
+        assert world.searched == ["New York Jets", "Boston Celtics"] and world.reels[0].source == WHOLE.link
+        world.reels[0].on_end()
+        await steps(mode, 6)
+        assert len(world.searched) == 2 and len(world.reels) == 1            # (and the Jets' are looked for ten minutes later)
+        mode._next_look.clear()
+        await steps(mode, 3)
+        assert world.searched[2:] == ["New York Jets"]
 
     asyncio.run(main())
 

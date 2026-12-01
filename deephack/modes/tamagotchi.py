@@ -608,7 +608,7 @@ class Tamagotchi(Mode):
         Setting("reacts", "Reacts to", "order", DEFAULT_REACTIONS, REACTIONS,
                 hint="Drag to reorder, untick to ignore. The first one that applies decides what the pet does; "
                      "otherwise its mood follows your plan limits. Results are for the team picked on the Sports "
-                     "page and last 12 hours after the final."),
+                     "page (the first, where there are two) and last 12 hours after the final."),
         Setting("bedtime", "Bedtime", "choice", "23-7",
                 (("22-6", "22:00 to 6:00"), ("23-7", "23:00 to 7:00"), ("0-8", "0:00 to 8:00"), ("1-9", "1:00 to 9:00"))),
         Setting("refresh", "Check limits every", "choice", "15", (("5", "5 minutes"), ("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 hour")),

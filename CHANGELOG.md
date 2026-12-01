@@ -8,6 +8,13 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
+## Unreleased
+
+- **Sports: a second team.** Pick one beside your first, of any league: a football club and an NBA team,
+  say. The list shows each one's last game and its next, either one's game takes over the screen, and
+  Auto counts both. When both play at once, the game that began first has the screen, with the other's
+  score in a line under it. Each one's last game has its highlights.
+
 ## 0.22.1 (2026-12-01)
 
 - **Firmware: a stronger warning before an install.** On another owner's MYSTIQUE 360 ARGB (firmware

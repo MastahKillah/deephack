@@ -17,6 +17,14 @@ second a second, and stops there: it is an answer behind and never jumps back, h
 stops. A basket lights its team's score in the team's colour for three seconds, and the pump head's lights
 on that team's side with it. The final score stays for ten minutes, then the list of games is back.
 
+**A second team** (issue #74) can be picked beside the first, of any league: a football club and an NBA
+team. Each is its own requests to the feed. The list has each one's last game and its next (pick_of), under
+a heading that names both, and every game says which league it is of. Either one's game takes over the
+screen, and Auto's claim counts for both. When both play at once the one that began first has the screen,
+and the other's score stands in a line under the scoreboard: that game is asked for every half minute. When
+the first is over, its final score stays a minute and the other game has the screen. Each one's last game
+has its highlights, the older game's first.
+
 Data and logos come from ESPN's public (undocumented) scoreboard feed. Logos are downloaded on first use
 and cached in %APPDATA%\\deephack\\cache, a folder for each league; nothing is bundled with the app.
 
@@ -68,6 +76,11 @@ FINAL_SECONDS = 600.0    # the scoreboard stays this long after the final
 ASK_WAIT = 0.02          # seconds a picture waits for the feed's answer (it is asked beside the drawing, so that the
                          # clock goes on running meanwhile); the answer is drawn by the picture after it
 CHASE_MAX = 20.0         # the clock on the screen is never more than this behind the feed's, in seconds of the game
+BESIDE_ASK = 30.0        # a second team's game that is on at the same time: seconds between two looks at it (it is a
+                         # line under the scoreboard, without a clock)
+FINAL_BESIDE = 60.0      # ... and the final score stays for this long, when that other game is still on: then it
+                         # has the screen
+BESIDE_TOP = 592         # ... where its line begins on the scoreboard
 FLASH, FLASH_HOLD, FLASH_TICK = 3.0, 0.8, 0.05     # seconds a basket is lit, how long at full, between its pictures
 CLOCK_TICK, LAST_MINUTE_TICK = 0.2, 0.1            # seconds between two looks at a clock that runs (it is drawn when
                                                    # what it says changes: every second, every tenth in the last minute)
@@ -359,6 +372,28 @@ def pick(games: list[Game]) -> tuple[list[Game], list[Game]]:
     return past, upcoming
 
 
+def same_game(game: Game) -> tuple:
+    """What tells one game from every other, whichever team's list it is from."""
+    if game.id:
+        return (game.league.sport.name, game.id)
+    return (game.league.key, game.when, _key(game.away), _key(game.home))
+
+
+def pick_of(picked: list[tuple[list[Game], list[Game]]]) -> tuple[list[Game], list[Game]]:
+    """One list of two results and two games to come out of several teams' (each as pick() gives it; issue
+    #74): every team's last game and every team's next before any team's second, so that the team that
+    plays once a week is not crowded out by the one that plays every other day. A game between two of the
+    teams is there once."""
+    def two(lists: list[list[Game]], newest: bool) -> list[Game]:
+        chosen: dict[tuple, Game] = {}
+        for rank in (0, 1):                                # (each list: the nearest game first)
+            for game in sorted((games[rank] for games in lists if len(games) > rank), key=lambda g: g.when, reverse=newest):
+                chosen.setdefault(same_game(game), game)
+        return sorted(list(chosen.values())[:2], key=lambda g: g.when)
+
+    return two([past[::-1] for past, _ in picked], True), two([upcoming for _, upcoming in picked], False)
+
+
 def fetch_games(team: str, league: League = NBA) -> list[Game]:
     def parse(event: dict) -> Game | None:
         return parse_event(event, league)
@@ -439,8 +474,8 @@ def ask_pace(game: Game, good: float | None) -> float:
 def due(upcoming: list[Game], now: datetime | None = None) -> bool:
     """A game is on, or was to begin within the last hour: the feed is worth asking often."""
     now = now or datetime.now().astimezone()
-    game = live_candidate(upcoming, now)
-    return game is not None and (game.state == "in" or (now - game.when).total_seconds() < TIPOFF_HOUR)
+    return any(game.state == "in" or (game.state == "pre" and 0 <= (now - game.when).total_seconds() < TIPOFF_HOUR)
+               for game in upcoming)
 
 
 def scored(before: Game, after: Game) -> tuple[tuple[str, int], ...]:
@@ -522,7 +557,24 @@ def _team(img: Image.Image, d: ImageDraw.ImageDraw, side: Side, cx: int, y: int,
     return d
 
 
-def _card(img: Image.Image, game: Game, y: int) -> None:
+def stands_at(game: Game) -> str:
+    """Where a game that is on stands, in what does not change by the second: the period of a clock that
+    runs down ("Q3"), football's minute, the feed's words for a break."""
+    if not game.league.sport.counts_down or on_break(game):
+        return live_label(game)
+    return game.league.period_name(game.period, game.playoff) if game.period else ""
+
+
+def beside_line(game: Game) -> tuple[str, str, str]:
+    """Another game that is on, or just over, as the line under the scoreboard has it:
+    ("LIVE", "ARS 1 – 0 CHE", "67'")."""
+    if game.state == "post":
+        return ("FINAL", score_line(game), "")
+    return ("LIVE", score_line(game), stands_at(game))
+
+
+def _card(img: Image.Image, game: Game, y: int, mark: str = "") -> None:
+    """One game of the list. `mark`: its league's name, where the list has games of two."""
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     ImageDraw.Draw(layer).rounded_rectangle([20, y, W - 20, y + 112], radius=16, fill=CARD)
     img.alpha_composite(layer)
@@ -532,9 +584,9 @@ def _card(img: Image.Image, game: Game, y: int) -> None:
     d = _team(img, d, right, W - 76, y, game.league)
     mid = W // 2
     big, sub = render.font(render.BOLD, 40), render.font(render.REGULAR, 17)
-    if game.cup:                                           # a club's match of another competition says which
+    if game.cup or mark:                                   # a club's match of another competition says which
         small = render.font(render.BOLD, 12)
-        d.text((mid, y + 13), render.fit(d, game.cup.upper(), small, 230), font=small, fill=MUTED, anchor="mm")
+        d.text((mid, y + 13), render.fit(d, (game.cup or mark).upper(), small, 230), font=small, fill=MUTED, anchor="mm")
     if game.state == "pre":
         d.text((mid, y + 44), game.when.strftime("%H:%M"), font=big, fill=TEXT, anchor="mm")
         d.text((mid, y + 82), _day_label(game.when), font=sub, fill=MUTED, anchor="mm")
@@ -546,9 +598,9 @@ def _card(img: Image.Image, game: Game, y: int) -> None:
         d.text((x, y + 44), side.score or "-", font=big, fill=colour, anchor=anchor)
     d.text((mid, y + 42), "–", font=render.font(render.REGULAR, 28), fill=DIM, anchor="mm")
     if live:
-        where = (live_label(game) if not game.league.sport.counts_down else
-                 game.league.period_name(game.period, game.playoff) if game.period else "")
-        label = "LIVE" + (f" · {where}" if where else "")
+        at = (live_label(game) if not game.league.sport.counts_down else
+              game.league.period_name(game.period, game.playoff) if game.period else "")
+        label = "LIVE" + (f" · {at}" if at else "")
         d.text((mid, y + 82), label, font=render.font(render.SEMIBOLD, 17), fill=LIVE, anchor="mm")
     else:
         d.text((mid, y + 82), f"{game.detail or 'Final'} · {_day_label(game.when)}", font=sub, fill=MUTED, anchor="mm")
@@ -579,16 +631,37 @@ def _ball(d: ImageDraw.ImageDraw, sport: str) -> None:
         d.arc([48, 20, 76, 56], 120, 240, fill=(120, 56, 20), width=2)
 
 
-def render_games(team: str, past: list[Game], upcoming: list[Game], league: League = NBA) -> Image.Image:
+@lru_cache(maxsize=8)
+def _small_ball(sport: str) -> Image.Image:
+    """The sport's ball at half its size, for a line of the two teams' heading."""
+    big = Image.new("RGBA", (84, 76), (0, 0, 0, 0))
+    _ball(ImageDraw.Draw(big), sport)
+    return big.crop((20, 16, 64, 60)).resize((22, 22), Image.LANCZOS)
+
+
+def render_games(team: str, past: list[Game], upcoming: list[Game], league: League = NBA,
+                 also: tuple[League, str] | None = None) -> Image.Image:
+    """The list of games. `also`: a second team (its league, and the team), whose games are in the two
+    lists with the first one's: the heading names both, and every game says which league it is of."""
     img = render.vertical_gradient(BG_TOP, BG_BOTTOM).convert("RGBA")
     d = ImageDraw.Draw(img)
-    _ball(d, league.sport.name)
-    name = render.font(render.BOLD, 30 if len(league.name) <= 6 else 22)
-    d.text((72, 38), league.name, font=name, fill=TEXT, anchor="lm")
     known = league.team(team)
-    title, small = known.name if known is not None else "Around the league", render.font(render.REGULAR, 19)
-    room = W - 24 - 72 - d.textlength(league.name, font=name) - 18
-    d.text((W - 24, 40), render.fit(d, title, small, max(60, round(room))), font=small, fill=MUTED, anchor="rm")
+    second = also[0].team(also[1]) if also is not None else None
+    if known is not None and second is not None:           # two teams: a line for each, its ball, name and league
+        name, small = render.font(render.SEMIBOLD, 19), render.font(render.REGULAR, 15)
+        for (of, which), y in (((league, known), 25), ((also[0], second), 53)):
+            img.alpha_composite(_small_ball(of.sport.name), (24, y - 11))
+            d = ImageDraw.Draw(img)
+            room = W - 24 - 56 - d.textlength(of.name, font=small) - 14
+            d.text((56, y), render.fit(d, which.name, name, max(60, round(room))), font=name, fill=TEXT, anchor="lm")
+            d.text((W - 24, y + 1), of.name, font=small, fill=MUTED, anchor="rm")
+    else:
+        _ball(d, league.sport.name)
+        name = render.font(render.BOLD, 30 if len(league.name) <= 6 else 22)
+        d.text((72, 38), league.name, font=name, fill=TEXT, anchor="lm")
+        title, small = known.name if known is not None else "Around the league", render.font(render.REGULAR, 19)
+        room = W - 24 - 72 - d.textlength(league.name, font=name) - 18
+        d.text((W - 24, 40), render.fit(d, title, small, max(60, round(room))), font=small, fill=MUTED, anchor="rm")
 
     y = 70
     for label, games, empty in (("RECENT", past, "No recent games"), ("UPCOMING", upcoming, "No games scheduled")):
@@ -598,7 +671,7 @@ def render_games(team: str, past: list[Game], upcoming: list[Game], league: Leag
         if not games:
             d.text((W / 2, y + 112), empty, font=render.font(render.REGULAR, 20), fill=DIM, anchor="mm")
         for i, game in enumerate(games[:2]):
-            _card(img, game, y + i * 120)
+            _card(img, game, y + i * 120, game.league.name if second is not None and known is not None else "")
         y += 240 + 4
     return img.convert("RGB")
 
@@ -648,11 +721,13 @@ def _write_label(d: ImageDraw.ImageDraw, label: str, top: int = 0) -> None:
     d.text((W - 24, 41 - top), label, font=render.font(render.SEMIBOLD, 26), fill=TEXT, anchor="rm")
 
 
-def render_live(team: str, game: Game, label: str | None = None, lit: tuple = (), final: bool = False) -> Image.Image:
+def render_live(team: str, game: Game, label: str | None = None, lit: tuple = (), final: bool = False,
+                beside: tuple = ()) -> Image.Image:
     """Big scoreboard for a game in progress, tinted with the picked team's colour. `label`: what stands
     where the clock is, when it is not the feed's own; `lit`: who has just scored (scored()); `final`: the
-    game is over."""
-    img = _board(team, game, lit, final).copy()
+    game is over; `beside`: a second team's game that is on at the same time (beside_line()), in a line
+    under the scoreboard."""
+    img = _board(team, game, lit, final, beside).copy()
     _write_label(ImageDraw.Draw(img), (game.detail or "Final") if final and label is None else live_label(game) if label is None else label)
     return img
 
@@ -665,11 +740,11 @@ def draw_clock(page: Image.Image, label: str) -> Part:
     return Part(page, out, (0, HEAD_TOP))
 
 
-def _board(team: str, game: Game, lit: tuple = (), final: bool = False) -> Image.Image:
+def _board(team: str, game: Game, lit: tuple = (), final: bool = False, beside: tuple = ()) -> Image.Image:
     """The scoreboard without its clock: the same picture, and the same object, until a number on it
     changes. It is kept (a clock that runs is written on the same one a few hundred times, and a cooler is
     sent it once), so it must not be drawn on."""
-    return _drawn_board(team, replace(game, state="", detail="", period=0, clock="", left=None, status=""), lit, final)
+    return _drawn_board(team, replace(game, state="", detail="", period=0, clock="", left=None, status=""), lit, final, beside)
 
 
 def _tint(colour: str | None) -> tuple[int, int, int]:
@@ -693,24 +768,40 @@ def _write_down(d: ImageDraw.ImageDraw, game: Game, places) -> None:
                 d.line([x + dx, 262, x + dx, 268], fill=(244, 240, 232), width=1)
 
 
-def _write_goals(d: ImageDraw.ImageDraw, game: Game) -> None:
+def _write_goals(d: ImageDraw.ImageDraw, game: Game, middle: int = 549, most: int = 5) -> None:
     """Football has no points per period. Under the score stand its goals, each team's on its side, with the
-    minute and who scored: the last five of a team, should there be more."""
+    minute and who scored: the last five of a team, should there be more (`most`; round `middle`)."""
     if not game.notes:                                     # (a friendly's goals are not filed, and a goal's score can
         if not _points(game.home.score) + _points(game.away.score):                # come before its scorer)
-            d.text((W / 2, 549), "No goals", font=render.font(render.REGULAR, 20), fill=DIM, anchor="mm")
+            d.text((W / 2, middle), "No goals", font=render.font(render.REGULAR, 20), fill=DIM, anchor="mm")
         return
     font = render.font(render.REGULAR, 19)
     first, second = ("home", "away") if game.league.sport.home_first else ("away", "home")
     for which, x, anchor in ((first, 40, "lm"), (second, W - 40, "rm")):
-        rows = [f"{minute} {who}".strip() + (f" ({kind})" if kind else "") for side, minute, who, kind in game.notes if side == which][-5:]
-        top = 549 - 12 * (len(rows) - 1)
+        rows = [f"{minute} {who}".strip() + (f" ({kind})" if kind else "") for side, minute, who, kind in game.notes if side == which][-most:]
+        top = middle - 12 * (len(rows) - 1)
         for i, row in enumerate(rows):
             d.text((x, top + 24 * i), render.fit(d, row, font, 196), font=font, fill=TEXT, anchor=anchor)
 
 
+def _write_beside(img: Image.Image, beside: tuple) -> ImageDraw.ImageDraw:
+    """The line under the scoreboard: the second team's game that is on as well (beside_line())."""
+    kind, line, at = beside
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).rounded_rectangle([20, BESIDE_TOP, W - 20, H - 14], radius=14, fill=CARD)
+    img.alpha_composite(layer)
+    d = ImageDraw.Draw(img)
+    y = (BESIDE_TOP + H - 14) // 2
+    tag, text, small = render.font(render.BOLD, 13), render.font(render.SEMIBOLD, 18), render.font(render.REGULAR, 16)
+    d.text((36, y), kind, font=tag, fill=LIVE if kind == "LIVE" else MUTED, anchor="lm")
+    room = W - 72 - 2 * max(d.textlength(kind, font=tag), d.textlength(at, font=small)) - 24
+    d.text((W / 2, y), render.fit(d, line, text, max(120, round(room))), font=text, fill=TEXT, anchor="mm")
+    d.text((W - 36, y), at, font=small, fill=MUTED, anchor="rm")
+    return d
+
+
 @lru_cache(maxsize=6)
-def _drawn_board(team: str, game: Game, lit: tuple, final: bool) -> Image.Image:
+def _drawn_board(team: str, game: Game, lit: tuple, final: bool, beside: tuple = ()) -> Image.Image:
     league, sport = game.league, game.league.sport
     left, right = sides(game)
     ours = left if _key(left) == team else right
@@ -757,26 +848,27 @@ def _drawn_board(team: str, game: Game, lit: tuple, final: bool) -> Image.Image:
     if game.down and not final:
         _write_down(d, game, places)
 
-    # points per period, or football's goals
+    # points per period, or football's goals; with another game's line under them they move together
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    ImageDraw.Draw(layer).rounded_rectangle([20, 478, W - 20, H - 20], radius=16, fill=CARD)
+    ImageDraw.Draw(layer).rounded_rectangle([20, 478, W - 20, BESIDE_TOP - 8 if beside else H - 20], radius=16, fill=CARD)
     img.alpha_composite(layer)
-    d = ImageDraw.Draw(img)
+    d = _write_beside(img, beside) if beside else ImageDraw.Draw(img)
     if not sport.table:
-        _write_goals(d, game)
+        _write_goals(d, game, *((531, 4) if beside else ()))
         return img.convert("RGB")
     periods = max(len(left.lines), len(right.lines), sport.periods)
     first, last = 120, W - 112
     step = (last - first) / (periods - 1)
     head, num = f(render.SEMIBOLD, 15), f(render.REGULAR, 21)
+    top, rows = (497, (530, 564)) if beside else (502, (544, 590))
     for i in range(periods):
         x = first + step * i
-        d.text((x, 502), league.period_name(i + 1, game.playoff), font=head, fill=MUTED, anchor="mm")
-        for side, y in ((left, 544), (right, 590)):
+        d.text((x, top), league.period_name(i + 1, game.playoff), font=head, fill=MUTED, anchor="mm")
+        for side, y in zip((left, right), rows):
             played = i < len(side.lines)
             d.text((x, y), str(side.lines[i]) if played else "–", font=num, fill=TEXT if played else DIM, anchor="mm")
-    d.text((W - 50, 502), "T", font=head, fill=MUTED, anchor="mm")
-    for side, y in ((left, 544), (right, 590)):
+    d.text((W - 50, top), "T", font=head, fill=MUTED, anchor="mm")
+    for side, y in zip((left, right), rows):
         d.text((44, y), side.abbr, font=f(render.SEMIBOLD, 19), fill=TEXT, anchor="lm")
         d.text((W - 50, y), side.score or "0", font=f(render.BOLD, 21), fill=TEXT, anchor="mm")
     return img.convert("RGB")
@@ -826,6 +918,13 @@ def team_choices(league: League) -> tuple[tuple[str, str], ...]:
     return (("all", "All teams"),) + tuple((team.key, team.name) for team in league.teams)
 
 
+def second_choices(league: League | None) -> tuple[tuple[str, str], ...]:
+    """What a second team can be: one of its league's, once that is picked."""
+    if league is None:
+        return (("", "Pick its league first"),)
+    return (("", "Pick a team"),) + tuple((team.key, team.name) for team in league.teams)
+
+
 class Nba(Mode):
     id = "nba"                     # its first name: the NBA was the one league it knew, and what is saved is under it
     title = "Sports"
@@ -834,10 +933,17 @@ class Nba(Mode):
     claims = "team playing"
     settings = (
         Setting("league", "League", "choice", NBA.key, tuple((league.key, league.name) for league in LEAGUES), resets=("team",),
-                hint="Football's leagues list a club's matches in that competition only: for its European nights, "
-                     "pick the Champions League or the Europa League."),
+                hint="A football club has its matches of every competition: its cup ties and European nights too."),
         Setting("team", "Team", "choice", "all", team_choices(NBA),
                 options=lambda values: team_choices(BY_KEY.get(values.get("league"), NBA))),
+        Setting("league2", "A second team: its league", "choice", "",
+                (("", "No second team"),) + tuple((league.key, league.name) for league in LEAGUES), resets=("team2",)),
+        Setting("team2", "A second team", "choice", "", second_choices(None),
+                options=lambda values: second_choices(BY_KEY.get(values.get("league2"))),
+                hint="Beside a team picked above: a football club and an NBA team, say. The list has each one's last "
+                     "game and its next; either one's game takes over the screen, and Auto counts both. When both "
+                     "play at once, the game that began first has the screen, with the other's score in a line "
+                     "under it. The Claude Pet cheers for the first."),
         Setting("refresh", "Refresh every", "choice", "30", (("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 hour")),
                 hint="Scores and logos come from ESPN's public feed. The display is rewritten only when something changed."),
         Setting("live", "During your team's games", "choice", "5",
@@ -869,20 +975,37 @@ class Nba(Mode):
         self.league = BY_KEY.get(self.values["league"], NBA)
         self.team = self.values["team"] if self.league.team(self.values["team"]) is not None else "all"    # (one of
         self.placeholder = (self.league.name, "Fetching games…")                       # another league: all of this one)
+        # a second team, beside a first (issue #74): (its league, the team). Not the same one again, which a
+        # football club picked under two of its competitions would be
+        self.second: tuple[League, str] | None = None
+        also, first = BY_KEY.get(self.values["league2"]), self.league.team(self.team)
+        second = also.team(self.values["team2"]) if also is not None else None
+        if first is not None and second is not None and (also, second.key) != (self.league, first.key) \
+                and not (also.sport.by_number and self.league.sport.by_number and second.id == first.id):
+            self.second = (also, second.key)
+        self.follows = ((self.league, self.team),) + ((self.second,) if self.second else ())
+        self._picked: list[tuple[list[Game], list[Game]]] = []     # each of them: its results and its games to come
+        self._on = None                                    # the game that has the screen (same_game), while one is on
         # highlights:
         self._seen = highlights.Seen(config_dir() / "nba-highlights.json")
         self._find, self._make_player, self._details = highlights.find, video.Player, fetch_live
         self._reel = None                                  # the video's player, while highlights play
-        self._reel_of: tuple[str, Image.Image] | None = None       # (which game's, the page they play on)
+        self._reel_of: tuple[str, Image.Image, Game] | None = None     # (which game's, the page they play on, the game)
         self._reel_over = False                            # the video ended (said by its player, in its thread)
         self._reel_seq = 0                                 # the frame shown last
-        self._looking: asyncio.Future | None = None        # the search, while it runs
-        self._next_look = 0.0                              # when the next one may begin
+        self._looking: tuple[str, asyncio.Future] | None = None    # the search, while it runs: (which game's, it)
+        self._next_look: dict[str, float] = {}             # when a game's next one may begin (none: now)
         self._asked = False                                # the button: play them now, whatever the setting says
         self._note, self._note_until = "", 0.0             # what the status line says about them, and how long
         self._said = ""                                    # the status line without it
         # a game that is followed (a cooler that is drawn on):
         self._watch: Game | None = None                    # the game, as the feed last had it
+        self._watch_team = self.team                       # ... and which of the picked teams it is a game of
+        self._other: tuple[str, Game] | None = None        # the other picked team and its game that is on at the same
+                                                           # time, or its next one: asked for now and then (_glanced)
+        self._glancing: asyncio.Future | None = None       # ... a look at it, while it is under way
+        self._next_glance = 0.0                            # ... when the next one is due
+        self._beside_until = 0.0                           # ... its final score stays in its line until then
         self._one = fetch_one                              # how it is asked for
         self._asking: asyncio.Future | None = None         # a look at the feed, while it is under way
         self._next_ask = 0.0                               # when the next one is due
@@ -902,14 +1025,24 @@ class Nba(Mode):
             return None
         return int(self.values["live"])
 
-    def _load(self) -> tuple[list[Game], list[Game], Game | None, Image.Image]:
-        team = self.team
-        past, upcoming = pick(fetch_games(team, self.league))
-        candidate = live_candidate(upcoming) if self.live_minutes else None
-        live = fetch_live(team, candidate) if candidate else None
-        if live is not None and live.state == "in":
-            return past, upcoming, live, render_live(team, live)
-        return past, upcoming, None, render_games(team, past, upcoming, self.league)
+    def _load(self) -> tuple[list, list[Game], list[Game], list[tuple[int, Game]], Image.Image]:
+        """Each picked team's games (pick()), the two lists the page has, the teams' games that are on (each
+        with which team's it is; the one that has the screen first: it is the one that had it, else the one
+        that began first) and the picture."""
+        picked = [pick(fetch_games(team, league)) for league, team in self.follows]
+        past, upcoming = picked[0] if len(picked) == 1 else pick_of(picked)
+        lives: list[tuple[int, Game]] = []
+        for index, (_, coming) in enumerate(picked if self.live_minutes else ()):
+            candidate = live_candidate(coming)
+            live = fetch_live(self.follows[index][1], candidate) if candidate else None
+            if live is not None and live.state == "in" and all(same_game(live) != same_game(on) for _, on in lives):
+                lives.append((index, live))
+        lives.sort(key=lambda on: (same_game(on[1]) != self._on, on[1].when))
+        if lives:
+            (index, live), others = lives[0], lives[1:]
+            image = render_live(self.follows[index][1], live, beside=beside_line(others[0][1]) if others else ())
+            return picked, past, upcoming, lives, image
+        return picked, past, upcoming, lives, render_games(self.team, past, upcoming, self.league, self.second)
 
     def _schedule(self, upcoming: list[Game], live: Game | None) -> None:
         now, refresh = time.monotonic(), int(self.values["refresh"]) * 60
@@ -931,7 +1064,8 @@ class Nba(Mode):
             if self._reel is not None:                     # playing: that is enough of them
                 self._reel_over = True
             else:
-                self._asked, self._next_look, self._note = True, 0.0, ""
+                self._asked, self._note = True, ""
+                self._next_look.clear()
 
     def _tell(self, note: str) -> None:
         """Say something about the highlights at the end of the status line, until the next look and a bit."""
@@ -940,12 +1074,15 @@ class Nba(Mode):
     def _noted(self) -> str:
         return self._note if time.monotonic() < self._note_until else ""
 
-    def _last_game(self) -> Game | None:
-        """The picked team's last finished game."""
-        team = self.team
-        if team == "all" or self._games is None:
-            return None
-        return next((g for g in reversed(self._games[0]) if team in (_key(g.away), _key(g.home))), None)
+    def _last_games(self) -> list[tuple[str, Game]]:
+        """Each picked team with its last finished game, the newest game first."""
+        out: list[tuple[str, Game]] = []
+        if self.team != "all":
+            for (_, team), (past, _) in zip(self.follows, self._picked):
+                game = next((g for g in reversed(past) if team in (_key(g.away), _key(g.home))), None)
+                if game is not None and all(same_game(game) != same_game(other) for _, other in out):
+                    out.append((team, game))
+        return sorted(out, key=lambda last: last[1].when, reverse=True)
 
     def _end_reel(self, played: bool) -> None:
         reel, self._reel = self._reel, None
@@ -960,50 +1097,57 @@ class Nba(Mode):
         self._reel_over = True
 
     async def _highlights(self) -> bool:
-        """Look for the last game's highlights when they are due, and start them. True while they play."""
-        game = self._last_game()
-        known = self.league.key in highlights.RULES                         # (how a league's videos are named is all
-        if self._asked and not known:                                       # the search knows: highlights.py)
+        """Look for the last game's highlights when they are due, and start them. True while they play.
+        With two teams picked, each one's last game has its own: the older game's first."""
+        known = any(league.key in highlights.RULES for league, _ in self.follows)      # (how a league's videos are
+        if self._asked and not known:                                       # named is all the search knows: highlights.py)
             self._tell(" · highlights are for the NBA, the NHL and the NFL, so far")       # the button, with another picked
-        if game is None or not self.direct or not known:
+        games = [last for last in self._last_games() if last[1].league.key in highlights.RULES]
+        if not games or not self.direct:
             if self._reel is not None:
                 self._end_reel(False)
             self._asked = False
             return False
-        key, kept = reel_key(game), self._seen.get(reel_key(game))
         if self._reel is not None:
             return True
-        recent = datetime.now().astimezone() - game.when <= timedelta(hours=REEL_HOURS)
-        if not (self._asked or self.values["highlights"] == "play" and recent and not kept.get("played")):
-            return False
-        link, now = kept.get("link"), time.monotonic()
+        now = time.monotonic()
+        if self._looking is not None and self._looking[1].done():      # a search has come back
+            (sought, looking), self._looking = self._looking, None
+            self._next_look[sought] = now + LOOK_EVERY
+            try:
+                found = looking.result()
+            except Exception:                              # noqa: BLE001  (no net: later)
+                found = None
+            if found is not None:
+                self._seen.put(sought, link=found.link)
+            else:
+                self._asked = False
+                self._tell(" · no highlights on YouTube yet")
+        if self._asked:
+            team, game = games[0]                          # the button: the newest game's
+        else:
+            today = datetime.now().astimezone()
+            due = [(team, game) for team, game in reversed(games)
+                   if self.values["highlights"] == "play" and today - game.when <= timedelta(hours=REEL_HOURS)
+                   and not self._seen.get(reel_key(game)).get("played")]
+            if not due:
+                return False
+            team, game = next((last for last in due if self._seen.get(reel_key(last[1])).get("link")      # one whose video
+                               or now >= self._next_look.get(reel_key(last[1]), 0.0)), due[0])            # is known, or may
+        key = reel_key(game)                                                                             # be looked for
+        link = self._seen.get(key).get("link")
         if not link:
-            if self._looking is not None and self._looking.done():
-                looking, self._looking = self._looking, None
-                self._next_look = now + LOOK_EVERY
-                try:
-                    found = looking.result()
-                except Exception:                          # noqa: BLE001  (no net: later)
-                    found = None
-                if found is not None:
-                    link = found.link
-                    self._seen.put(key, link=link)
-                else:
-                    self._asked = False
-                    self._tell(" · no highlights on YouTube yet")
-            elif self._looking is None and now >= self._next_look:
+            if self._looking is None and now >= self._next_look.get(key, 0.0):
                 self._tell(" · looking for the highlights")
-                self._looking = asyncio.ensure_future(asyncio.to_thread(self._find, asked_for(game)))
-        if not link:
+                self._looking = (key, asyncio.ensure_future(asyncio.to_thread(self._find, asked_for(game))))
             return False
         self._note = ""
-        team = self.team
         try:                                               # the scoreboard knows the points per period; the
             game = await asyncio.to_thread(self._details, team, game) or game        # team's list of games does not
         except (OSError, ValueError):
             pass
         self._reel = self._make_player(link, on_end=self._reel_ended)
-        self._reel_of, self._reel_over, self._reel_seq = (key, render_reel(team, game)), False, 0
+        self._reel_of, self._reel_over, self._reel_seq = (key, render_reel(team, game), game), False, 0
         return True
 
     def _reel_frame(self) -> Part | None:
@@ -1012,7 +1156,7 @@ class Nba(Mode):
         if self._reel_over or reel.state == "failed":
             if not self._reel_over:                        # it will not play: forget which video it was, and look
                 self._seen.put(self._reel_of[0], link="")  # again later (not at once: it would fail over and over)
-                self._next_look = time.monotonic() + LOOK_EVERY
+                self._next_look[self._reel_of[0]] = time.monotonic() + LOOK_EVERY
                 self._tell(" · the highlights would not play")
             self._end_reel(played=self._reel_over)
             return None
@@ -1024,8 +1168,8 @@ class Nba(Mode):
         reel.volume = level
         reel.ask()
         seq, frame = reel.latest()
-        game = self._last_game()
-        self.status = (f"Highlights: {game.away.abbr} at {game.home.abbr}" if game else "Highlights") + (
+        game = self._reel_of[2]
+        self.status = f"Highlights: {game.away.abbr} at {game.home.abbr}" + (
             f" · {video.clock_text(reel.position)} of {video.clock_text(reel.duration)}" if reel.duration else " · opening…")
         if frame is None or seq == self._reel_seq:
             return None
@@ -1033,18 +1177,63 @@ class Nba(Mode):
         return draw_reel(self._reel_of[1], frame, reel.position, reel.duration)
 
     # ------------------------------------------------------------ a game that is followed
-    def _start(self, game: Game) -> None:
+    def _start(self, game: Game, team: str | None = None, other: tuple[str, Game] | None = None) -> None:
+        """Follow `game`, which is the picked `team`'s. `other`: the second picked team with its game that is
+        on as well, or its next one."""
         now = time.monotonic()
         self._watch, self._flash, self._page, self._label, self._down = game, None, None, "", ""
+        self._watch_team = team or self.team
+        self._other, self._next_glance, self._beside_until = other, now + BESIDE_ASK, 0.0
         self._clock = None if game.left is None else (game.left, now)
         self._next_ask = now + LIVE_QUICK
 
+    def _beside_of(self, index: int, live: Game, lives: list, picked: list) -> tuple[str, Game] | None:
+        """The other picked team with its game to keep an eye on while `live`, the game of team `index`, has
+        the screen: the one that is on as well, else its next."""
+        if len(self.follows) < 2:
+            return None
+        if len(lives) > 1:
+            return self.follows[lives[1][0]][1], lives[1][1]
+        game = next((g for g in picked[1 - index][1] if same_game(g) != same_game(live)), None)
+        return (self.follows[1 - index][1], game) if game is not None else None
+
     def _unwatch(self) -> None:
         """The list of games again, loaded anew by the next picture."""
-        if self._asking is not None:
-            self._asking.cancel()
+        for asking in (self._asking, self._glancing):
+            if asking is not None:
+                asking.cancel()
         self._watch, self._asking, self._clock, self._flash, self._page = None, None, None, None, None
+        self._other, self._glancing = None, None
         self._shown, self._next, self.tick = None, 0.0, None
+
+    async def _glanced(self, now: float) -> tuple:
+        """The second team's game as the line under the scoreboard has it (beside_line()), or () while it has
+        nothing to say. It is asked for every half minute from the time it is to begin, beside the drawing
+        as the game above it is."""
+        if self._other is None:
+            return ()
+        team, game = self._other
+        if self._glancing is not None and self._glancing.cancelled():
+            self._glancing = None
+        if self._glancing is None and now >= self._next_glance and due([game]):
+            self._glancing = asyncio.ensure_future(asyncio.to_thread(self._one, team, game))
+        if self._glancing is not None:
+            await asyncio.wait({self._glancing}, timeout=ASK_WAIT)
+            if self._glancing.done():
+                glancing, self._glancing = self._glancing, None
+                self._next_glance = time.monotonic() + BESIDE_ASK
+                try:
+                    answer = glancing.result()[0]
+                except (OSError, ValueError):              # (its line stays as it was)
+                    answer = None
+                if answer is not None:
+                    if answer.state == "post" and game.state != "post":
+                        self._beside_until = now + FINAL_SECONDS
+                    game = answer
+                    self._other = (team, game)
+        if game.state == "in" or (game.state == "post" and now < self._beside_until):
+            return beside_line(game)
+        return ()
 
     def _left(self, now: float) -> float | None:
         """The seconds on the game clock as the screen has them: they run down to the feed's, a second a
@@ -1080,7 +1269,7 @@ class Nba(Mode):
         if self._asking is None:
             if now < self._next_ask or self._watch.state == "post":
                 return None
-            self._asking = asyncio.ensure_future(asyncio.to_thread(self._one, self.team, self._watch))
+            self._asking = asyncio.ensure_future(asyncio.to_thread(self._one, self._watch_team, self._watch))
         await asyncio.wait({self._asking}, timeout=ASK_WAIT)
         if not self._asking.done():
             return None
@@ -1089,9 +1278,11 @@ class Nba(Mode):
 
     async def _follow(self):
         """The next picture of the game that is on, if there is anything new to show."""
-        now, team = time.monotonic(), self.team
-        if self._watch.state == "post" and now >= self._final_until:
-            self._unwatch()
+        now, team = time.monotonic(), self._watch_team
+        beside = await self._glanced(now)
+        hold = FINAL_BESIDE if self._other is not None and self._other[1].state == "in" else FINAL_SECONDS
+        if self._watch.state == "post" and now >= self._final_until - FINAL_SECONDS + hold:
+            self._unwatch()                                # (the other team's game is still on: it has the screen now)
             return None
         try:
             answer = await self._looked(now)
@@ -1107,7 +1298,7 @@ class Nba(Mode):
         left = None if final else self._left(now)
         label = (game.detail or "Final") if final else live_label(game, left)
         self.status = (f"{self._down}{'FINAL' if final else 'LIVE'} {score_line(game)}" + ("" if final else f" · {label}")
-                       + (f" · {game.down}" if game.down and not final else ""))
+                       + (f" · {game.down}" if game.down and not final else "") + (f" · also {beside[1]}" if beside else ""))
         lit, shine = (), 0.0
         if self._flash is not None:
             lit, shine = self._flash[0], glow(now - self._flash[1])
@@ -1117,10 +1308,10 @@ class Nba(Mode):
         running = left is not None and game.left is not None and left > game.left
         tenths = running and left < 60 and game.league.sport.tenths
         self.tick = FLASH_TICK if shine else (LAST_MINUTE_TICK if tenths else CLOCK_TICK) if running else None
-        page = _board(team, game, (), final)
+        page = _board(team, game, (), final, beside)
         if shine:                                          # a basket: its glow fades over the whole picture
             self._page = None
-            picture = Image.blend(page, _board(team, game, lit, final), shine)
+            picture = Image.blend(page, _board(team, game, lit, final, beside), shine)
             _write_label(ImageDraw.Draw(picture), label)
             return picture
         if page is self._page and label == self._label:
@@ -1131,12 +1322,13 @@ class Nba(Mode):
     async def close(self) -> None:
         if self._reel is not None:
             self._reel.stop()
-        if self._asking is not None:
-            self._asking.cancel()
+        for asking in (self._asking, self._glancing):
+            if asking is not None:
+                asking.cancel()
 
     def claiming(self, now: datetime | None = None) -> bool:
         """For Auto: from an hour before the picked team's tip-off until about an hour after the final, and
-        while its highlights play."""
+        while its highlights play. With two teams picked, for either one's game."""
         if self._reel is not None or self._watch is not None:
             return True
         if self.team == "all" or self._games is None:
@@ -1144,7 +1336,8 @@ class Nba(Mode):
         past, upcoming, live = self._games
         now = now or datetime.now().astimezone()
         starting = any(g.when - now <= timedelta(hours=1) for g in upcoming[:1])
-        just_played = bool(past) and now - past[-1].when <= timedelta(hours=self.league.sport.game_hours + 1)
+        just_played = any(now - g.when <= timedelta(hours=g.league.sport.game_hours + 1)       # (each one's last: a game
+                          for g in past[-len(self.follows):])                                  # is as long as its sport's)
         return live is not None or starting or just_played
 
     async def frame(self):
@@ -1166,31 +1359,34 @@ class Nba(Mode):
         if time.monotonic() < self._next:
             return None
         try:
-            past, upcoming, live, image = await asyncio.to_thread(self._load)
+            picked, past, upcoming, lives, image = await asyncio.to_thread(self._load)
         except (OSError, ValueError) as e:
             self.status, self._said = f"Score feed unreachable ({type(e).__name__})", ""
             self._next = time.monotonic() + RETRY_SECONDS
             return None
+        index, live = lives[0] if lives else (0, None)     # (two teams, both playing: the first of them has the screen)
         self._schedule(upcoming, live)
-        self._games = (past, upcoming, live)
+        self._games, self._picked = (past, upcoming, live), picked
+        self._on = same_game(live) if live is not None else None
         if live is not None and self.direct:               # followed from here on, until ten minutes after it
-            self._start(live)
+            self._start(live, self.follows[index][1], self._beside_of(index, live, lives, picked))
             self._said, self.active = "", True
             return await self._follow()
         self.lights, self.lights_fade = (live_lights(live), 0.6) if live is not None else (None, None)
         self.active = self.claiming()
         if live is not None:
-            self.status = f"LIVE {score_line(live)} · {live_label(live)}"
+            beside = beside_line(lives[1][1]) if len(lives) > 1 else ()
+            self.status = f"LIVE {score_line(live)} · {live_label(live)}" + (f" · also {beside[1]}" if beside else "")
             self._said = ""
-            if ("live", live) == self._shown:
+            if ("live", live, beside) == self._shown:
                 return None
-            self._shown = ("live", live)
+            self._shown = ("live", live, beside)
             return image
         nxt = upcoming[0] if upcoming else None
         self._said = (f"Next: {versus(nxt)}, {_day_label(nxt.when).lower()} {nxt.when:%H:%M}" if nxt
                       else "No upcoming games")
         self.status = self._said + self._noted()
-        key = (self.league.key, self.team, tuple(past), tuple(upcoming), datetime.now().date())   # the date: "Today" labels roll over
+        key = (self.follows, tuple(past), tuple(upcoming), datetime.now().date())     # the date: "Today" labels roll over
         if key == self._shown:
             return None
         self._shown = key
