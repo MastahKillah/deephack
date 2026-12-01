@@ -3,9 +3,9 @@ gets them (480 x 640).
 
     python tools/readme_shots.py [name ...]          (all of them, into docs/modes, or the named ones)
 
-They are made from invented data: nobody's usage, sessions, account, calendar or music. Two are from public
-feeds, as they are when this runs: the Ticker's prices (Yahoo) and the NBA's scores (ESPN). No cooler is
-touched. The window's own picture (docs/screenshot.png) is the app's:
+They are made from invented data: nobody's usage, sessions, account, calendar, music, photo or game, and a
+football match between two clubs that are not, with crests drawn here. Two are from public feeds, as they
+are when this runs: the Ticker's prices (Yahoo) and the NBA's scores (ESPN). No cooler is touched. The window's own picture (docs/screenshot.png) is the app's:
 
     deephack --config <a copy of the settings> --screenshot docs/screenshot.png --screenshot-after 16
 """
@@ -242,6 +242,147 @@ def github():
               C("tests (ubuntu-latest)", "passed", at(95), at(12)), C("package", "queued", None, None))
     repo = g.Repo("octo/app", "main", "Read the tiles in one pass instead of two", at(100), "PENDING", checks)
     return g.render_github(g.Snapshot(**{**g.parse(answer, True).__dict__, "repo": repo}), face(), TODAY, now)
+
+
+def crest(colour: tuple, second: tuple, striped: bool) -> Image.Image:
+    """A club's crest of nobody's: a shield in two colours, striped or with a band and a star."""
+    size = 500
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    shield = [(70, 40), (430, 40), (430, 270), (250, 470), (70, 270)]
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).polygon(shield, fill=255)
+    inside = Image.new("RGBA", (size, size), colour + (255,))
+    d = ImageDraw.Draw(inside)
+    if striped:
+        for x in range(70, 430, 90):
+            d.rectangle([x + 45, 0, x + 89, size], fill=second + (255,))
+        d.rectangle([0, 40, size, 150], fill=colour + (255,))
+        d.ellipse([210, 62, 290, 142], fill=second + (255,))
+    else:
+        d.polygon([(70, 300), (430, 120), (430, 210), (70, 390)], fill=second + (255,))
+        points = [(250 + r * math.sin(a * math.pi / 5), 130 - r * math.cos(a * math.pi / 5)) for a, r in zip(range(10), (62, 26) * 5)]
+        d.polygon(points, fill=second + (255,))
+    img.paste(inside, (0, 0), mask)
+    ImageDraw.Draw(img).line(shield + shield[:1], fill=(244, 244, 248, 255), width=14, joint="curve")
+    return img
+
+
+@shot
+def sports_live():
+    """A football match that is on. The clubs, their crests and the scorers are invented."""
+    import tempfile
+
+    from deephack.modes import nba as n
+    from deephack.modes.leagues import BY_KEY
+    league = BY_KEY["eng.1"]
+    folder = Path(tempfile.mkdtemp())
+    logos = folder / "cache" / "".join(ch for ch in league.key if ch.isalnum())
+    logos.mkdir(parents=True)
+    crest((24, 92, 160), (250, 250, 252), True).save(logos / "har.png")
+    crest((176, 30, 46), (250, 204, 80), False).save(logos / "lan.png")
+    home = n.Side("HAR", "2", False, None, "7-3-2", (), "185ca0")
+    away = n.Side("LAN", "1", False, None, "5-4-3", (), "b01e2e")
+    goals = (("home", "12'", "A. Harrow", ""), ("away", "31'", "B. Linden", "pen"), ("home", "58'", "C. Marsh", ""))
+    game = n.Game(datetime.now().astimezone() - timedelta(hours=1.4), "in", "67'", 2, away, home, "67'", None, "1", league,
+                  "STATUS_SECOND_HALF", goals)
+    real, n.config_dir = n.config_dir, lambda: folder                    # (where the mode keeps its logos)
+    try:
+        return n.render_live("HAR", game)
+    finally:
+        n.config_dir = real
+
+
+def ridge(d: ImageDraw.ImageDraw, size: tuple, base: float, height: float, colour: tuple, rnd: random.Random) -> None:
+    """A line of hills across a picture: `base` is where it stands, `height` how far its peaks rise."""
+    width, bottom = size
+    waves = [(rnd.uniform(0.6, 1.4) * k, rnd.uniform(0, math.tau), 1 / k) for k in (1, 2, 3, 5, 8, 13)]
+    points = [(0, bottom)]
+    for x in range(0, width + 8, 8):
+        lift = sum(amp * math.sin(x / width * math.tau * freq + phase) for freq, phase, amp in waves)
+        points.append((x, base - height * (0.5 + 0.24 * lift)))
+    d.polygon(points + [(width, bottom)], fill=colour)
+
+
+def landscape() -> Image.Image:
+    """A photograph of nowhere: hills over a lake after sunset."""
+    width, height = 1200, 1600
+    rnd = random.Random(12)
+    img = Image.new("RGB", (width, height))
+    d = ImageDraw.Draw(img)
+    shore = round(height * 0.66)
+    sky = ((22, 30, 70), (96, 74, 128), (236, 132, 96), (255, 206, 138))
+    for y in range(shore):
+        k = (y / shore) ** 1.3 * (len(sky) - 1)
+        a, b = sky[min(int(k), len(sky) - 2)], sky[min(int(k), len(sky) - 2) + 1]
+        d.line([0, y, width, y], fill=tuple(round(p + (q - p) * (k - min(int(k), len(sky) - 2))) for p, q in zip(a, b)))
+    for _ in range(90):                                                  # the first stars, high up
+        x, y = rnd.randint(0, width), rnd.randint(0, round(shore * 0.4))
+        d.ellipse([x, y, x + 2, y + 2], fill=(236, 232, 250))
+    glow = Image.new("RGB", (width, height))
+    ImageDraw.Draw(glow).ellipse([width * 0.62 - 260, shore - 330, width * 0.62 + 260, shore + 190], fill=(255, 226, 170))
+    img = Image.composite(glow, img, glow.convert("L").filter(ImageFilter.GaussianBlur(90)).point(lambda v: round(v * 0.75)))
+    d = ImageDraw.Draw(img)
+    for base, rise, colour in ((shore + 10, 520, (112, 86, 138)), (shore + 10, 360, (76, 62, 112)), (shore + 10, 230, (44, 40, 78)),
+                               (shore + 12, 120, (22, 22, 46))):
+        ridge(d, (width, shore + 12), base, rise, colour, rnd)
+    water = img.crop((0, shore - (height - shore), width, shore)).transpose(Image.FLIP_TOP_BOTTOM).filter(ImageFilter.GaussianBlur(5))
+    img.paste(Image.blend(water, Image.new("RGB", water.size, (14, 16, 40)), 0.42), (0, shore))
+    d = ImageDraw.Draw(img, "RGBA")
+    for _ in range(140):                                                 # light on the ripples
+        y = rnd.randint(shore + 6, height - 4)
+        x, length = rnd.randint(0, width), rnd.randint(30, 160)
+        d.line([x, y, x + length, y], fill=(255, 220, 170, rnd.randint(10, 46)), width=2)
+    return img.filter(ImageFilter.GaussianBlur(0.8))
+
+
+@shot
+def photo_frame():
+    from deephack.modes import photo_frame as pf
+    return pf.render_photo(landscape(), "auto")
+
+
+def box_art() -> Image.Image:
+    """The cover of a game that is not: a lighthouse over a night sea, and its name."""
+    from deephack import render
+    width, height = 600, 900
+    rnd = random.Random(9)
+    img = Image.new("RGB", (width, height))
+    d = ImageDraw.Draw(img)
+    sea = round(height * 0.7)
+    for y in range(height):
+        k = y / height
+        d.line([0, y, width, y], fill=tuple(round(a + (b - a) * k) for a, b in zip((10, 16, 44), (16, 78, 96))))
+    for _ in range(120):
+        x, y = rnd.randint(0, width), rnd.randint(0, sea - 120)
+        d.point((x, y), fill=(220, 226, 250))
+    beam = Image.new("RGB", (width, height))
+    ImageDraw.Draw(beam).polygon([(372, 332), (-200, 180), (-200, 420)], fill=(255, 236, 170))
+    img = Image.composite(beam, img, beam.convert("L").filter(ImageFilter.GaussianBlur(18)).point(lambda v: round(v * 0.5)))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, sea, width, height], fill=(8, 22, 44))
+    for i in range(11):                                                  # the light on the water
+        y = sea + 14 + i * 16
+        reach = 150 - i * 11 + rnd.randint(-14, 14)
+        d.rounded_rectangle([372 - reach, y, 372 + reach, y + 4], radius=2, fill=(92, 120, 130))
+    d.polygon([(250, sea + 6), (300, sea - 50), (470, sea - 64), (560, sea + 6)], fill=(6, 10, 22))      # the rock
+    d.polygon([(346, sea - 58), (356, 350), (388, 350), (398, sea - 58)], fill=(232, 232, 238))          # the tower
+    for y in range(400, sea - 60, 84):
+        d.polygon([(354 - (y - 350) * 0.03, y), (390 + (y - 350) * 0.03, y), (391 + (y - 310) * 0.03, y + 40),
+                   (353 - (y - 310) * 0.03, y + 40)], fill=(190, 44, 52))
+    d.rectangle([350, 318, 394, 350], fill=(255, 236, 170))
+    d.polygon([(344, 318), (372, 286), (400, 318)], fill=(190, 44, 52))
+    title = render.font(render.BOLD, 76)
+    for i, word in enumerate(("LANTERN", "TIDES")):
+        d.text((width / 2, 70 + i * 82), word, font=title, fill=(250, 244, 226), anchor="ma")
+    d.text((width / 2, height - 54), "A GAME THAT DOES NOT EXIST", font=render.font(render.SEMIBOLD, 20), fill=(150, 176, 190), anchor="ma")
+    return img
+
+
+@shot
+def game_cover():
+    from deephack.modes import game_cover as gc
+    page = gc.render_cover("Lantern Tides", box_art(), "full", strip=True)
+    return gc.draw_strip(page, gc.Reading(time.time(), cpu_temp=64, cpu_load=36, gpu_temp=71, gpu_load=98)).whole
 
 
 def main() -> int:

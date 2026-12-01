@@ -18,21 +18,27 @@ What some of the modes put on the cooler's 480 × 640 screen:
 <td align="center"><img src="docs/modes/nba.png" width="190" alt="Sports: two results and two games to come, with team logos"><br>Sports</td>
 </tr>
 <tr>
+<td align="center"><img src="docs/modes/sports_live.png" width="190" alt="Sports: a football match that is on, 2 to 1 in the 67th minute, the goals with minute and scorer under the score"><br>Sports, a match that is on</td>
 <td align="center"><img src="docs/modes/claude_code.png" width="190" alt="Claude Code: plan limits, tokens a minute, sessions at work, today's totals"><br>Claude Code</td>
 <td align="center"><img src="docs/modes/claude_pet.png" width="190" alt="Claude Pet: a pixel pet typing at a terminal over the plan limits"><br>Claude Pet</td>
 <td align="center"><img src="docs/modes/scene.png" width="190" alt="Scene: Tokyo at night in pixels, Tokyo Tower, the Skytree and Mount Fuji"><br>Scene</td>
-<td align="center"><img src="docs/modes/visualizer.png" width="190" alt="Visualizer: a spectrum of 24 bars from blue to pink"><br>Visualizer</td>
 </tr>
 <tr>
+<td align="center"><img src="docs/modes/visualizer.png" width="190" alt="Visualizer: a spectrum of 24 bars from blue to pink"><br>Visualizer</td>
 <td align="center"><img src="docs/modes/countdown.png" width="190" alt="Countdown: 25 days and a clock to Christmas, in a snowy night"><br>Countdown</td>
 <td align="center"><img src="docs/modes/ticker.png" width="190" alt="Ticker: five prices with sparklines, one lit because it just changed"><br>Ticker</td>
 <td align="center"><img src="docs/modes/system.png" width="190" alt="System: CPU and GPU temperature with graphs, memory, pump and fan speeds"><br>System</td>
+</tr>
+<tr>
 <td align="center"><img src="docs/modes/github.png" width="190" alt="GitHub: a contribution heatmap and a build that runs, job by job"><br>GitHub</td>
+<td align="center"><img src="docs/modes/photo_frame.png" width="190" alt="Photo Frame: a photo that fills the screen, hills over a lake after sunset"><br>Photo Frame</td>
+<td align="center"><img src="docs/modes/game_cover.png" width="190" alt="Game Cover: a game's cover and name, and a strip with the CPU's and the GPU's temperature and load"><br>Game Cover</td>
 </tr>
 </table>
 
 These are the pictures a cooler with the [direct drawing firmware](#protocol) gets, made by
-`tools/readme_shots.py` from invented data; only the prices and the NBA scores are real.
+`tools/readme_shots.py` from invented data (the football clubs, the photo and the game are not real
+either); only the prices and the NBA scores are real.
 
 ## Modes
 
