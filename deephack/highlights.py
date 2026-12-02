@@ -311,16 +311,14 @@ def search(game: Played) -> list[Candidate]:
     """What YouTube's search gives for a game. Asks the net; two seconds or so.
 
     Asked in two ways: the same question does not give the same videos every time, and one way alone
-    missed one NBA game in six that the other found."""
-    yt_dlp = ytdlp.module()
+    missed one NBA game in six that the other found. An answer without the videos' channels, which no
+    rule here can go by, is asked for again (ytdlp.search)."""
     found: dict[str, Candidate] = {}
-    with yt_dlp.YoutubeDL({**ytdlp.QUIET, "extract_flat": True, "skip_download": True}) as ydl:
-        for words in questions(game):
-            for e in (ydl.extract_info(f"ytsearch{SEARCH}:{words}", download=False) or {}).get("entries") or []:
-                if e and e.get("id"):
-                    found.setdefault(str(e["id"]), Candidate(
-                        str(e["id"]), e.get("title") or "", e.get("channel") or e.get("uploader") or "",
-                        float(e.get("duration") or 0), int(e.get("view_count") or 0), bool(e.get("channel_is_verified"))))
+    for words in questions(game):
+        for e in ytdlp.search(words, SEARCH):
+            found.setdefault(str(e["id"]), Candidate(
+                str(e["id"]), e.get("title") or "", e.get("channel") or e.get("uploader") or "",
+                float(e.get("duration") or 0), int(e.get("view_count") or 0), bool(e.get("channel_is_verified"))))
     return list(found.values())
 
 

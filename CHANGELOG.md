@@ -8,6 +8,13 @@ the release is cut.
 "Patch" is the direct drawing patch for the cooler's firmware. The app carries it and installs it from
 Settings; a newer one is offered there when the cooler has an older one.
 
+## Unreleased
+
+- **Highlights and music videos: found at the first look more often.** One answer in ten of YouTube's
+  search comes without the videos' channels, and nothing could be picked from such an answer: the Sports
+  mode then said there were no highlights yet and looked again ten minutes later. It is asked again at
+  once now, three times at most.
+
 ## 0.23.0 (2026-12-01)
 
 - **Sports: a second team.** Pick one beside your first, of any league: a football club and an NBA team,

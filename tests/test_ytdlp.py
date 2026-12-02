@@ -208,6 +208,60 @@ def test_a_link_that_will_not_open_gets_the_newer_one_and_another_try(own, monke
     assert player.link_failed is False
 
 
+class Searching:
+    """Stands in for yt-dlp where YouTube is searched: each new YoutubeDL has the next of `answers` (the
+    last one over and over). What was asked is kept."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked, self.made = answers, [], 0
+        yt = self
+
+        class YoutubeDL:
+            def __init__(self, options):
+                assert options["extract_flat"] and options["skip_download"] and options["compat_opts"] == ["no-certifi"]
+                yt.made += 1
+                self.answer = yt.answers[min(yt.made, len(yt.answers)) - 1]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def extract_info(self, query, download):
+                yt.asked.append((query, download))
+                return self.answer
+
+        self.YoutubeDL = YoutubeDL
+
+
+def videos(count: int, with_channel: int) -> dict:
+    channel = {"channel": "NHL", "channel_is_verified": True, "view_count": 300}
+    return {"entries": [{"id": f"v{n}", "title": f"Video {n}", "duration": 600.0, **(channel if n < with_channel else {})}
+                        for n in range(count)]}
+
+
+def test_a_search_answered_without_the_channels_is_asked_again(monkeypatch):
+    """One answer in ten of YouTube's search has the videos without their channels (2 Dec 2026): the Sports
+    mode found no highlights then and looked again ten minutes later, with the video there all along."""
+    whole, bare, one = videos(10, 10), videos(10, 0), videos(10, 1)
+    for answers, asked, got in (((whole,), 1, whole),                       # as it mostly is: asked once
+                                ((bare, whole), 2, whole),                  # no channel at all: again, as somebody new
+                                ((one, bare, whole), 3, whole),             # one video in ten has its channel: again
+                                ((bare, one, bare, whole), 3, bare),        # three times and no more: the last answer, as it is
+                                ((videos(0, 0),), 1, videos(0, 0)),         # nothing found is an answer
+                                ((None,), 1, videos(0, 0)),
+                                ((videos(4, 2),), 1, videos(4, 2))):        # half of them will do
+        yt = Searching(*answers)
+        monkeypatch.setattr(ytdlp, "module", lambda yt=yt: yt)
+        assert ytdlp.search("sharks devils highlights", 10) == got["entries"]
+        assert yt.made == asked and yt.asked == [("ytsearch10:sharks devils highlights", False)] * asked
+
+    named = {"id": "a", "uploader": "Somebody"}                             # a channel by its other name; what is no video is left out
+    monkeypatch.setattr(ytdlp, "module", lambda: Searching({"entries": [None, {"title": "no id"}, named]}))
+    assert ytdlp.search("anything", 3) == [named]
+
+
 def test_the_packaged_app_can_see_that_yt_dlp_is_needed():
     """PyInstaller packs what it sees imported. When yt-dlp was only asked for by its name as a text,
     deephack.exe was built without it, started fine, and could not play one link."""

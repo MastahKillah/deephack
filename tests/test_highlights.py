@@ -26,6 +26,20 @@ OFFICIAL = Candidate("o", "CELTICS at WARRIORS | FULL GAME HIGHLIGHTS | November
 
 
 # ---------------------------------------------------------------- which video
+def test_the_search_is_asked_in_two_ways_and_has_each_video_once(monkeypatch):
+    asked = []
+
+    def search(words, most):                               # (ytdlp.search: an answer without channels is asked again there)
+        asked.append((words, most))
+        return [{"id": "w", "title": WHOLE.title, "channel": "GAMETIME HIGHLIGHTS", "duration": 594, "view_count": 300_000,
+                 "channel_is_verified": True}, {"id": f"n{len(asked)}", "title": "Another", "uploader": "Somebody"}]
+
+    monkeypatch.setattr(highlights.ytdlp, "search", search)
+    found = highlights.search(GAME)
+    assert asked == [(words, highlights.SEARCH) for words in highlights.questions(GAME)] and len(asked) == 2
+    assert found == [WHOLE, Candidate("n1", "Another", "Somebody", 0.0, 0, False), Candidate("n2", "Another", "Somebody", 0.0, 0, False)]
+
+
 def test_a_video_that_names_both_teams_and_the_day_is_the_games():
     for candidate in (WHOLE, ENDING, TEAMS_OWN, OFFICIAL):
         assert judge(candidate, GAME) is not None, candidate.title

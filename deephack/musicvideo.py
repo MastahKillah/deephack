@@ -103,13 +103,9 @@ def judge(candidate: Candidate, artist: str, title: str, seconds: float) -> floa
 
 def search(artist: str, title: str) -> list[Candidate]:
     """What YouTube's search gives for a track. Asks the net; a second or two."""
-    yt_dlp = ytdlp.module()
-    query = f"ytsearch{SEARCH}:{artist} {title} official video"
-    with yt_dlp.YoutubeDL({**ytdlp.QUIET, "extract_flat": True, "skip_download": True}) as ydl:
-        found = ydl.extract_info(query, download=False) or {}
     return [Candidate(str(e["id"]), e.get("title") or "", e.get("channel") or e.get("uploader") or "", float(e.get("duration") or 0),
                       int(e.get("view_count") or 0), bool(e.get("channel_is_verified")))
-            for e in found.get("entries") or [] if e and e.get("id")]
+            for e in ytdlp.search(f"{artist} {title} official video", SEARCH)]
 
 
 def look(candidate: Candidate) -> Candidate:

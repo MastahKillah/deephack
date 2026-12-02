@@ -49,6 +49,7 @@ DAY, HOUR = 86400.0, 3600.0
 LARGEST = 40 << 20                               # bytes: ten times what it is today
 TIMEOUT = 20.0
 QUIET = {"quiet": True, "no_warnings": True, "compat_opts": ["no-certifi"]}    # what every question to yt-dlp starts from
+ASKS = 3                                         # times a search is asked when its answer has no channels (search())
 
 wanted = lambda: False                           # noqa: E731  "Keep it current" is on (the app sets this)
 _lock = threading.RLock()
@@ -150,6 +151,24 @@ def module():
         if "yt_dlp" in sys.modules and (_loaded_from or "") == want:
             return sys.modules["yt_dlp"]
         return _load()
+
+
+def search(words: str, most: int) -> list[dict]:
+    """YouTube's search: at most `most` videos as yt-dlp lists them (id, title, channel, duration,
+    view_count, channel_is_verified). Asks the net; a second.
+
+    One answer in ten has the videos without their channels: no name, no verified mark, no views (4 of 40
+    on 2 Dec 2026, with yt-dlp 2026.10.26; all ten videos of the answer, or all but one or two). Whoever
+    goes by the channel finds nothing in such an answer, so it is asked for again, each time as somebody
+    new to YouTube, `ASKS` times at most. The last answer is the one returned, such as it is."""
+    yt_dlp, entries = module(), []
+    for _ in range(ASKS):
+        with yt_dlp.YoutubeDL({**QUIET, "extract_flat": True, "skip_download": True}) as ydl:
+            found = ydl.extract_info(f"ytsearch{most}:{words}", download=False) or {}
+        entries = [e for e in found.get("entries") or [] if e and e.get("id")]
+        if 2 * sum(bool(e.get("channel") or e.get("uploader")) for e in entries) >= len(entries):
+            break
+    return entries
 
 
 def version() -> tuple[str, bool]:

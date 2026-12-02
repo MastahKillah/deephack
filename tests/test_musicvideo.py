@@ -97,6 +97,19 @@ def test_the_search_is_asked_once_and_tracks_without_enough_to_go_by_not_at_all(
     assert musicvideo.plain("Zdob și Zdub — Moldovenii s-au născut!") == "zdob si zdub moldovenii s au nascut"
 
 
+def test_what_youtubes_search_gives_for_a_track(monkeypatch):
+    asked = []
+
+    def search(words, most):                               # (ytdlp.search: an answer without channels is asked again there)
+        asked.append((words, most))
+        return [{"id": OFFICIAL.id, "title": OFFICIAL.title, "channel": "Linkin Park", "duration": 187, "view_count": 2_800_000_000,
+                 "channel_is_verified": True}, {"id": "x", "title": "Numb", "uploader": "Somebody"}]
+
+    monkeypatch.setattr(musicvideo.ytdlp, "search", search)
+    assert musicvideo.search("Linkin Park", "Numb") == [OFFICIAL, Candidate("x", "Numb", "Somebody", 0.0, 0, False)]
+    assert asked == [("Linkin Park Numb official video", musicvideo.SEARCH)]
+
+
 def test_what_was_found_is_kept_and_nothing_found_is_believed_for_a_week(tmp_path):
     found = Found(tmp_path / "found.json")
     assert found.get(*NUMB) is None                                           # never looked for
